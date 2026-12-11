@@ -272,6 +272,15 @@ export function TargetListEditor({
                     onChange={(e) => updateAt(idx, { path: e.target.value || undefined })}
                     placeholder="/v1/chat/completions"
                   />
+
+                  <TextField
+                    size="small"
+                    fullWidth
+                    label="流式路径 (可选)"
+                    value={target.streamPath || ''}
+                    onChange={(e) => updateAt(idx, { streamPath: e.target.value || undefined })}
+                    placeholder="留空则使用自定义路径"
+                  />
                 </Stack>
               </Box>
             ))
