@@ -188,6 +188,8 @@ export async function transmuxStream(
   const entryState: EntryStreamState = entryAdapter.createEntryState();
 
   let buffer = '';
+  let streamMode: 'unknown' | 'sse' | 'json-stream' = 'unknown';
+  let sseDataBuf = '';
   let emittedStart = false;
   let sawDone = false;
   let reasoningBuf = '';
@@ -211,31 +213,136 @@ export async function transmuxStream(
     }
   };
 
-  // 处理上游 SSE 数据
-  const handleData = (chunk: Buffer) => {
-    if (clientClosed) return;
-    buffer += chunk.toString();
+  const emitPayload = (payload: any) => {
+    if (Array.isArray(payload)) {
+      for (const item of payload) {
+        emit(adapter.fromStreamEvent(item, streamState, ctx));
+      }
+    } else if (payload && typeof payload === 'object') {
+      emit(adapter.fromStreamEvent(payload, streamState, ctx));
+    }
+  };
+
+  const drainJsonObjects = () => {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let objStart = -1;
+    let lastConsumed = 0;
+
+    for (let i = 0; i < buffer.length; i++) {
+      const ch = buffer[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === '{') {
+        if (depth === 0) objStart = i;
+        depth++;
+      } else if (ch === '}') {
+        if (depth > 0) {
+          depth--;
+          if (depth === 0 && objStart !== -1) {
+            const objStr = buffer.slice(objStart, i + 1);
+            try {
+              emitPayload(JSON.parse(objStr));
+            } catch {
+              // ignore malformed fragment
+            }
+            objStart = -1;
+            lastConsumed = i + 1;
+          }
+        }
+      }
+    }
+
+    if (lastConsumed > 0) {
+      buffer = buffer.slice(lastConsumed);
+    }
+  };
+
+  const drainSseLines = (flush = false) => {
     const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
+    buffer = flush ? '' : (lines.pop() || '');
 
     for (const line of lines) {
       const trimmed = line.trim();
-      if (!trimmed) continue;
-      if (trimmed === 'data: [DONE]') continue;
-      // 兼容 SSE: data: {...} 或纯 JSON 行
-      let payloadStr = trimmed;
-      if (payloadStr.startsWith('data:')) {
-        payloadStr = payloadStr.slice(5).trim();
+      if (!trimmed) {
+        if (sseDataBuf) {
+          try {
+            emitPayload(JSON.parse(sseDataBuf));
+          } catch {
+            // ignore incomplete
+          }
+          sseDataBuf = '';
+        }
+        continue;
       }
-      // 忽略非 data 行（如 event: / id: / ping）
-      if (!payloadStr.startsWith('{') && !payloadStr.startsWith('[')) continue;
+      if (trimmed === 'data: [DONE]' || trimmed === '[DONE]') {
+        sseDataBuf = '';
+        continue;
+      }
+      if (trimmed.startsWith('data:')) {
+        const part = trimmed.slice(5).trim();
+        if (!part || part === '[DONE]') continue;
+        // Fast path: single-line JSON
+        if (!sseDataBuf && (part.startsWith('{') || part.startsWith('['))) {
+          try {
+            emitPayload(JSON.parse(part));
+            continue;
+          } catch {
+            // multi-line JSON inside SSE data:
+          }
+        }
+        sseDataBuf += (sseDataBuf ? '\n' : '') + part;
+        try {
+          emitPayload(JSON.parse(sseDataBuf));
+          sseDataBuf = '';
+        } catch {
+          // wait for remaining lines
+        }
+      }
+    }
+
+    if (flush && sseDataBuf) {
       try {
-        const payload = JSON.parse(payloadStr);
-        const events = adapter.fromStreamEvent(payload, streamState, ctx);
-        emit(events);
+        emitPayload(JSON.parse(sseDataBuf));
       } catch {
-        // 不完整的 JSON，留给下一个 chunk
+        // ignore
       }
+      sseDataBuf = '';
+    }
+  };
+
+  // 处理上游流式数据（兼容 SSE 与 Vertex/Gemini 多行 JSON 数组流）
+  const handleData = (chunk: Buffer) => {
+    if (clientClosed) return;
+    buffer += chunk.toString();
+
+    if (streamMode === 'unknown') {
+      const trimmedStart = buffer.trimStart();
+      if (!trimmedStart) return;
+      if (trimmedStart.startsWith('[') || trimmedStart.startsWith('{')) {
+        streamMode = 'json-stream';
+      } else {
+        streamMode = 'sse';
+      }
+    }
+
+    if (streamMode === 'json-stream') {
+      drainJsonObjects();
+    } else {
+      drainSseLines(false);
     }
   };
 
@@ -243,7 +350,12 @@ export async function transmuxStream(
 
   response.data.on('end', () => {
     if (clientClosed) return;
-    // 仅在未收到 done/usage 事件时补发完成事件（避免重复）
+    if (streamMode === 'json-stream') {
+      drainJsonObjects();
+    } else if (streamMode === 'sse') {
+      drainSseLines(true);
+    }
+    // 仅在未收到 done 事件时补发完成事件（避免重复）
     if (!sawDone) {
       const doneSse = entryAdapter.serializeStreamEvent(
         { type: 'done', finish_reason: 'stop' },
