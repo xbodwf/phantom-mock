@@ -15,6 +15,7 @@ import {
 } from '@mui/material';
 import { Copy, Check, Globe, ShieldCheck, Terminal } from 'lucide-react';
 import axios from 'axios';
+import { useAuth } from '../../contexts/AuthContext';
 import type { ForwardAuthMode, ForwardProtocol, ModelTarget } from '../../types';
 
 export interface PreviewTargetPayload {
@@ -53,6 +54,7 @@ interface PreviewItem {
 
 export function RequestPreviewPanel({ payload }: { payload: PreviewTargetPayload }) {
   const theme = useTheme();
+  const { token } = useAuth();
   const [tab, setTab] = useState<'request' | 'stream'>('request');
   const [previews, setPreviews] = useState<PreviewItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -66,7 +68,10 @@ export function RequestPreviewPanel({ payload }: { payload: PreviewTargetPayload
       setLoading(true);
       setFetchError('');
       try {
-        const res = await axios.post('/api/models/preview-target', payload);
+        const authToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
+        const res = await axios.post('/api/models/preview-target', payload, {
+          headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+        });
         if (!cancelled && res.data?.success) {
           setPreviews(res.data.previews || []);
         }
