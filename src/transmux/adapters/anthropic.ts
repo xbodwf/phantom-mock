@@ -138,23 +138,35 @@ function toAnthropicMessages(ir: IRRequest): any[] {
     if (msg.role === 'system') continue; // system 单独处理
     const parts = msg.parts;
     if (msg.role === 'tool') {
-      const tr = parts?.find(p => p.type === 'tool-result') as any;
-      messages.push({
-        role: 'user',
-        content: [
-          {
+      const toolResults = (parts ?? []).filter(p => p.type === 'tool-result') as any[];
+      if (toolResults.length > 0) {
+        messages.push({
+          role: 'user',
+          content: toolResults.map(tr => ({
             type: 'tool_result',
-            tool_use_id: tr?.tool_call_id ?? '',
-            content: tr?.content ?? msg.content ?? '',
-          },
-        ],
-      });
+            tool_use_id: tr.tool_call_id ?? '',
+            content: tr.content ?? msg.content ?? '',
+          })),
+        });
+      } else {
+        messages.push({
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: '', content: msg.content ?? '' }],
+        });
+      }
       continue;
     }
     if (parts && parts.some(p => p.type === 'tool-call')) {
       const content = parts
         .filter(p => p.type !== 'tool-call')
-        .map(p => p.type === 'text' ? { type: 'text', text: p.text } : null)
+        .map(p => {
+          if (p.type === 'text') return { type: 'text', text: p.text };
+          if (p.type === 'image') {
+            if (p.url) return { type: 'image', source: { type: 'url', url: p.url, media_type: p.media_type } };
+            if (p.data) return { type: 'image', source: { type: 'base64', media_type: p.media_type ?? 'image/png', data: p.data } };
+          }
+          return null;
+        })
         .filter(Boolean);
       const toolUses = parts
         .filter((p): p is { type: 'tool-call'; id?: string; name: string; arguments: string } => p.type === 'tool-call')
@@ -233,7 +245,9 @@ function toAnthropicRequest(ir: IRRequest): any {
   if (ir.tool_choice) body.tool_choice = toAnthropicToolChoice(ir.tool_choice);
   if (ir.params.temperature !== undefined) body.temperature = ir.params.temperature;
   if (ir.params.top_p !== undefined) body.top_p = ir.params.top_p;
-  if (ir.params.stop !== undefined) body.stop_sequences = ir.params.stop;
+  if (ir.params.stop !== undefined) {
+    body.stop_sequences = Array.isArray(ir.params.stop) ? ir.params.stop : [ir.params.stop];
+  }
   if (ir.params.thinking) {
     body.thinking = {
       type: ir.params.thinking.type ?? 'enabled',

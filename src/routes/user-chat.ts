@@ -8,6 +8,11 @@ import { getModel, getUserById, updateUser, createUsageRecord, getAllModels, get
 import { calculateCost, calculateTokens } from '../billing.js';
 import { isModelForwardingConfigured, shouldUseNodeForwarding, hideKey, resolveForwardUrl, getForwardModelName, getEffectiveApiKey, mergeHeaders } from '../forwarder.js';
 import { transmuxForward, transmuxForwardStream, transmuxImageForward } from '../transmux/connect.js';
+import { selectModelTarget, applyModelTarget } from '../forwarding/targets.js';
+import { buildForwardHeaders, endpointForTarget, resolveEndpointUrl } from '../forwarding/urlAndHeaders.js';
+import { getAdapter } from '../transmux/registry.js';
+import { openaiAdapter } from '../transmux/adapters/openai.js';
+import type { AdapterContext, TransmuxProtocol } from '../transmux/types.js';
 import { sendRequestToNode, isNodeConnected } from '../reverseWebSocket.js';
 
 // 存储流式响应的内容（用于会话自动更新）
@@ -203,327 +208,281 @@ async function streamWithBuiltinTools(
   sessionId?: string,
 ): Promise<string> {
   const { default: axios } = await import('axios');
-
-  console.log('[streamWithBuiltinTools] Starting, model:', body.model, 'forwardModel:', getForwardModelName(runtimeModel, body.model));
-
-  // 使用可配置的超时时间（从 settings 读取，默认 1000 秒）
   const settings = await getSettings();
   const agentTimeoutMs = (settings.forwarderTimeout ?? 1000) * 1000;
 
   let allContent = '';
-  const forwardModel = getForwardModelName(runtimeModel, body.model);
-  let currentBody = { ...body, stream: true, model: forwardModel };
+  let currentBody: any = { ...body, stream: true };
 
-  // 注入不可被用户 system prompt 覆盖的分步执行指令
-  const stepByStepPrompt = {
-    role: 'system',
-    content: 'IMPORTANT RULES:\n1. FIRST respond to the user with text before calling any tools. Acknowledge their request.\n2. Call tools ONE AT A TIME. Never issue multiple tool calls in the same response.\n3. After each tool result, briefly explain what happened or what you learned.\n4. When all tasks are complete, provide a clear summary of what was done.',
-  };
-  const messages = currentBody.messages || [];
-  const lastSystemIdx = messages.length - 1 - [...messages].reverse().findIndex((m: any) => m.role === 'system');
-  if (lastSystemIdx >= 0) {
-    messages.splice(lastSystemIdx + 1, 0, stepByStepPrompt);
-  } else {
-    messages.unshift(stepByStepPrompt);
-  }
-  currentBody.messages = messages;
-
-  const maxRounds = 30;
+  const maxRounds = 15;
   let lastTextRound = 0;
+  let lastToolSignature = '';
+  let repeatedToolCount = 0;
+  let consecutiveErrors = 0;
+
+  const emitChunk = (delta: Record<string, any>, finish_reason: string | null = null) => {
+    res.write(`data: ${JSON.stringify({
+      id: requestId,
+      object: 'chat.completion.chunk',
+      created: Math.floor(Date.now() / 1000),
+      model: body.model,
+      choices: [{ index: 0, delta, finish_reason }],
+    })}\n\n`);
+  };
 
   for (let round = 0; round < maxRounds; round++) {
-    console.log('[streamWithBuiltinTools] Round', round, 'messages count:', currentBody.messages?.length);
-    const url = resolveForwardUrl(runtimeModel, 'chat', body.model, forwardModel);
-    const apiKey = getEffectiveApiKey(runtimeModel);
-    const headers = mergeHeaders(runtimeModel.defaultHeaders, {
-      'Authorization': `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
+    const isStream = currentBody.stream !== false;
+    const initialProvider = runtimeModel.providerId ? getProviderById(runtimeModel.providerId) : undefined;
+    const selectedTarget = selectModelTarget(runtimeModel, 'chat-completions', isStream ? 'stream' : 'request', initialProvider?.api_type);
+    const targetModel = applyModelTarget(runtimeModel, selectedTarget.variant as any, isStream ? 'stream' : 'request', initialProvider?.api_type);
+    const effectiveProvider = targetModel.providerId ? getProviderById(targetModel.providerId) : initialProvider;
+
+    const protocol = (selectedTarget.protocol as TransmuxProtocol) || (effectiveProvider?.api_type as TransmuxProtocol) || 'openai';
+    const variant = selectedTarget.variant;
+    const forwardModel = getForwardModelName(targetModel, body.model);
+    const endpoint = endpointForTarget(protocol, variant);
+    const apiKey = getEffectiveApiKey(targetModel);
+
+    const baseUrl = effectiveProvider?.api_base_url || targetModel.api_base_url || '';
+    const customPath = (endpoint === 'imageEdits' || endpoint === 'geminiStreamGenerateContent')
+      ? (targetModel.api_url_path_2 || targetModel.api_url_path)
+      : targetModel.api_url_path;
+
+    const url = resolveEndpointUrl({
+      baseUrl,
+      endpoint,
+      forwardModel,
+      requestedModel: body.model,
+      apiKey,
+      customPath,
+      authMode: selectedTarget.authMode || targetModel.authMode,
     });
-    console.log('[streamWithBuiltinTools] URL:', url, 'Key:', apiKey.slice(0, 8) + '...');
 
-    // 收集本轮工具调用（keyed by index）
+    const headers = buildForwardHeaders({
+      protocol,
+      apiKey,
+      authMode: selectedTarget.authMode || targetModel.authMode,
+      providerHeaders: effectiveProvider?.defaultHeaders,
+      modelHeaders: runtimeModel.defaultHeaders,
+      targetHeaders: selectedTarget.headers,
+    });
+
+    const upstreamAdapter = getAdapter(protocol);
+    const irReq = openaiAdapter.parseRequest(
+      { ...currentBody, model: forwardModel },
+      { requestedModel: body.model, forwardModel, stream: isStream, variant: 'chat-completions' },
+    );
+    const upstreamBody = upstreamAdapter.toRequest(irReq, { variant });
+    const ctx: AdapterContext = { protocol, variant, model: forwardModel, stream: isStream };
+
     const toolCallBuffers = new Map<number, { id: string; name: string; args: string; extra?: any; thought_signature?: string }>();
+    let roundContent = '';
     let currentReasoning = '';
-    let finishReason: string | null = null;
 
-    let response: any;
-    let chunkCount = 0;
     try {
-      if (currentBody.stream) {
-        // 流式请求
-        const axiosResp = await axios.post(url, currentBody, {
+      if (isStream) {
+        const axiosResp = await axios.post(url, upstreamBody, {
           headers,
           timeout: agentTimeoutMs,
           responseType: 'stream',
-          validateStatus: (status) => true,
+          validateStatus: () => true,
         });
 
         if (axiosResp.status !== 200) {
           console.error('[streamWithBuiltinTools] Upstream returned', axiosResp.status);
-          if (currentBody.stream) {
-            console.log('[streamWithBuiltinTools] Retrying round', round, 'with non-streaming (non-200)');
-            currentBody = { ...currentBody, stream: false };
-            round--;
-            continue;
+          currentBody = { ...currentBody, stream: false };
+          round--;
+          consecutiveErrors++;
+          if (consecutiveErrors >= 3) {
+            emitChunk({ content: `\n\n[请求失败: HTTP ${axiosResp.status}]` });
+            return allContent;
           }
-          const errBody = typeof axiosResp.data === 'object' ? JSON.stringify(axiosResp.data) : String(axiosResp.data);
-          if (round > 0) {
-            res.write(`data: ${JSON.stringify({
-              id: requestId,
-              object: 'chat.completion.chunk',
-              created: Math.floor(Date.now() / 1000),
-              model: body.model,
-              choices: [{ index: 0, delta: { content: `\n\n[工具调用失败: HTTP ${axiosResp.status}]` }, finish_reason: null }],
-            })}\n\n`);
-          }
-          return allContent;
+          continue;
         }
 
-        response = axiosResp;
+        const streamState = upstreamAdapter.createStreamState();
         await new Promise<void>((resolveStream, rejectStream) => {
           let buffer = '';
-
-          response.data.on('data', (chunk: Buffer) => {
+          axiosResp.data.on('data', (chunk: Buffer) => {
             buffer += chunk.toString();
             const lines = buffer.split('\n');
             buffer = lines.pop() || '';
 
             for (const line of lines) {
-              if (!line.startsWith('data: ')) continue;
-              const data = line.slice(6).trim();
-              if (data === '[DONE]') continue;
+              const trimmed = line.trim();
+              if (!trimmed || trimmed === 'data: [DONE]') continue;
+              const payloadStr = trimmed.startsWith('data:') ? trimmed.slice(5).trim() : trimmed;
+              if (!payloadStr.startsWith('{') && !payloadStr.startsWith('[')) continue;
 
               try {
-                const parsed = JSON.parse(data);
-                const choice = parsed.choices?.[0];
-                if (!choice) continue;
-
-                const delta = choice.delta || {};
-                finishReason = choice.finish_reason || null;
-
-                chunkCount++;
-                if (chunkCount <= 3) {
-                  console.log('[streamWithBuiltinTools] chunk', chunkCount, 'delta:', JSON.stringify(delta), 'finish:', finishReason);
-                }
-
-                if ((delta as any).reasoning_content) {
-                  currentReasoning += (delta as any).reasoning_content;
-                }
-
-                if (delta.content || (delta as any).reasoning_content) {
-                  if (delta.content) allContent += delta.content;
-                  // 只转发纯内容字段，不转发 tool_calls 等其他字段
-                  const contentDelta: any = {};
-                  if ((delta as any).reasoning_content) contentDelta.reasoning_content = (delta as any).reasoning_content;
-                  if (delta.content) contentDelta.content = delta.content;
-                  res.write(`data: ${JSON.stringify({
-                    id: requestId,
-                    object: 'chat.completion.chunk',
-                    created: Math.floor(Date.now() / 1000),
-                    model: body.model,
-                    choices: [{ index: 0, delta: contentDelta, finish_reason: null }],
-                  })}\n\n`);
-                }
-
-                if (delta.tool_calls) {
-                  console.log('[streamWithBuiltinTools] Tool calls detected:', delta.tool_calls.length);
-                  for (const tc of delta.tool_calls) {
-                    const idx = tc.index;
+                const payload = JSON.parse(payloadStr);
+                const events = upstreamAdapter.fromStreamEvent(payload, streamState, ctx);
+                for (const evt of events) {
+                  if (evt.type === 'reasoning' && evt.text) {
+                    currentReasoning += evt.text;
+                    emitChunk({ reasoning_content: evt.text });
+                  } else if (evt.type === 'text' && evt.text) {
+                    roundContent += evt.text;
+                    allContent += evt.text;
+                    emitChunk({ content: evt.text });
+                  } else if (evt.type === 'tool-call') {
+                    const idx = evt.index ?? 0;
                     if (!toolCallBuffers.has(idx)) {
-                      toolCallBuffers.set(idx, { id: tc.id || '', name: tc.function?.name || '', args: '', extra: (tc as any).extra_content });
+                      toolCallBuffers.set(idx, {
+                        id: evt.id || `call_${Date.now()}_${idx}`,
+                        name: evt.name || '',
+                        args: '',
+                      });
                     }
                     const buf = toolCallBuffers.get(idx)!;
-                    if (tc.id) buf.id = tc.id;
-                    if (tc.function?.name) buf.name = tc.function.name;
-                    if (tc.function?.arguments) buf.args += tc.function.arguments;
-                    // 透传 thought_signature（Gemini 3 系列模型需要有效的 thought_signature）
-                    if (tc.function?.thought_signature) {
-                      buf.thought_signature = tc.function.thought_signature;
-                    } else if ((tc as any).thought_signature) {
-                      buf.thought_signature = (tc as any).thought_signature;
-                    }
+                    if (evt.id) buf.id = evt.id;
+                    if (evt.name) buf.name = evt.name;
+                    if (evt.arguments) buf.args += evt.arguments;
+
+                    emitChunk({
+                      tool_calls: [{
+                        index: idx,
+                        ...(evt.id ? { id: evt.id, type: 'function' } : {}),
+                        function: {
+                          ...(evt.name ? { name: evt.name } : {}),
+                          ...(evt.arguments ? { arguments: evt.arguments } : {}),
+                        },
+                      }],
+                    });
                   }
-                  // 只转发 tool_calls 字段，不转发 content 等其他字段
-                  res.write(`data: ${JSON.stringify({
-                    id: requestId,
-                    object: 'chat.completion.chunk',
-                    created: Math.floor(Date.now() / 1000),
-                    model: body.model,
-                    choices: [{ index: 0, delta: { tool_calls: delta.tool_calls }, finish_reason: null }],
-                  })}\n\n`);
                 }
-              } catch { /* skip parse error */ }
+              } catch { /* incomplete json chunk */ }
             }
           });
-
-          response.data.on('end', () => {
-            console.log('[streamWithBuiltinTools] Stream ended, total chunks:', chunkCount, 'toolBuffers:', toolCallBuffers.size);
-            resolveStream();
-          });
-
-          response.data.on('error', (err: Error) => {
-            console.error('[streamWithBuiltinTools] Stream error:', err.message);
-            rejectStream(err);
-          });
+          axiosResp.data.on('end', () => resolveStream());
+          axiosResp.data.on('error', (err: Error) => rejectStream(err));
         });
       } else {
-        // 非流式 follow-up 请求
-        const axiosResp = await axios.post(url, currentBody, {
+        const axiosResp = await axios.post(url, upstreamBody, {
           headers,
           timeout: agentTimeoutMs,
-          validateStatus: (status) => true,
+          validateStatus: () => true,
         });
 
         if (axiosResp.status !== 200) {
-          const errBody = JSON.stringify(axiosResp.data || {}).slice(0, 200);
-          console.error('[streamWithBuiltinTools] Upstream returned', axiosResp.status, errBody);
-          res.write(`data: ${JSON.stringify({
-            id: requestId,
-            object: 'chat.completion.chunk',
-            created: Math.floor(Date.now() / 1000),
-            model: body.model,
-            choices: [{ index: 0, delta: { content: `\n\n[工具调用失败: HTTP ${axiosResp.status}]` }, finish_reason: null }],
-          })}\n\n`);
+          emitChunk({ content: `\n\n[工具调用失败: HTTP ${axiosResp.status}]` });
           return allContent;
         }
 
-        const data = axiosResp.data;
-        const choice = data.choices?.[0];
-        const msg = choice?.message || {};
-
-        console.log('[streamWithBuiltinTools] Non-stream response, tool_calls:', msg.tool_calls?.length);
-        chunkCount++;
-        if (chunkCount <= 3) {
-          console.log('[streamWithBuiltinTools] follow-up msg:', JSON.stringify(msg).slice(0, 200));
+        const irResp = upstreamAdapter.fromResponse(axiosResp.data, ctx);
+        if (irResp.content) {
+          roundContent += irResp.content;
+          allContent += irResp.content;
+          emitChunk({ role: 'assistant', content: irResp.content });
         }
-
-        // 转发文本内容
-        if (msg.content) {
-          allContent += msg.content;
-          res.write(`data: ${JSON.stringify({
-            id: requestId,
-            object: 'chat.completion.chunk',
-            created: Math.floor(Date.now() / 1000),
-            model: body.model,
-            choices: [{ index: 0, delta: { content: msg.content, role: 'assistant' }, finish_reason: null }],
-          })}\n\n`);
-        }
-
-      // 检查工具调用
-      if (msg.tool_calls) {
-        console.log('[streamWithBuiltinTools] Tool calls in non-stream response:', msg.tool_calls.length);
-        for (const tc of msg.tool_calls) {
-          const thoughtSig = tc.function?.thought_signature || (tc as any).thought_signature;
-          toolCallBuffers.set(tc.index || 0, {
-            id: tc.id || '',
-            name: tc.function?.name || '',
-            args: tc.function?.arguments || '',
-            extra: (tc as any).extra_content,
-            thought_signature: thoughtSig || undefined,
+        if (irResp.tool_calls && irResp.tool_calls.length > 0) {
+          irResp.tool_calls.forEach((tc, idx) => {
+            toolCallBuffers.set(idx, {
+              id: tc.id || `call_${Date.now()}_${idx}`,
+              name: tc.name,
+              args: tc.arguments || '{}',
+              extra: tc.extra_content,
+            });
+          });
+          emitChunk({
+            tool_calls: irResp.tool_calls.map((tc, idx) => ({
+              index: idx,
+              id: tc.id,
+              type: 'function',
+              function: { name: tc.name, arguments: tc.arguments },
+            })),
           });
         }
-        // 转发 tool_call 给客户端
-        res.write(`data: ${JSON.stringify({
-          id: requestId,
-          object: 'chat.completion.chunk',
-          created: Math.floor(Date.now() / 1000),
-          model: body.model,
-          choices: [{ index: 0, delta: { tool_calls: msg.tool_calls }, finish_reason: null }],
-        })}\n\n`);
       }
-
-        finishReason = choice?.finish_reason || null;
-      }
+      consecutiveErrors = 0;
     } catch (e: any) {
-      console.error('[streamWithBuiltinTools] axios error:', e.message);
-      if (currentBody.stream) {
-        console.log('[streamWithBuiltinTools] Retrying round', round, 'with non-streaming');
+      console.error('[streamWithBuiltinTools] error:', e.message);
+      consecutiveErrors++;
+      if (isStream && consecutiveErrors < 2) {
         currentBody = { ...currentBody, stream: false };
         round--;
         continue;
       }
-      if (round > 0) {
-        res.write(`data: ${JSON.stringify({
-          id: requestId,
-          object: 'chat.completion.chunk',
-          created: Math.floor(Date.now() / 1000),
-          model: body.model,
-          choices: [{ index: 0, delta: { content: `\n\n[工具调用失败: ${e.message}]` }, finish_reason: null }],
-        })}\n\n`);
-      }
+      emitChunk({ content: `\n\n[请求中断: ${e.message}]` });
       return allContent;
     }
 
-    // 没有工具调用 → 结束流
     if (toolCallBuffers.size === 0) {
-      console.log('[streamWithBuiltinTools] No tool calls, returning content length:', allContent.length);
       return allContent;
     }
 
-    console.log('[streamWithBuiltinTools] Tool calls found:', toolCallBuffers.size);
-
-    // 有工具调用 → 执行内置工具
-    // 单步执行：每轮只执行第一个内置工具
-    const toolCalls = Array.from(toolCallBuffers.values()).filter(tc =>
-      BUILTIN_TOOL_NAMES.has(tc.name)
-    );
-
+    const toolCalls = Array.from(toolCallBuffers.values()).filter(tc => BUILTIN_TOOL_NAMES.has(tc.name));
     if (toolCalls.length === 0) {
-      console.log('[streamWithBuiltinTools] No builtin tools found among', toolCallBuffers.size, 'calls');
       return allContent;
     }
 
-    console.log('[streamWithBuiltinTools] Executing first builtin tool:', toolCalls[0].name);
-
-    const activeTc = toolCalls[0];
-
-    // Send "executing" progress
-    res.write(buildToolProgressChunk(requestId, body.model, activeTc.id, activeTc.name, 'executing'));
-
-    let toolResult;
-    try {
-      toolResult = await executeBuiltinTool({ name: activeTc.name, arguments: activeTc.args, tool_call_id: activeTc.id }, sessionId);
-    } catch (e: any) {
-      toolResult = { role: 'tool', tool_call_id: activeTc.id, content: `Error: ${e.message}` };
+    // Loop protection: detect repeated identical tool calls across consecutive rounds
+    const sig = toolCalls.map(t => `${t.name}:${t.args}`).join('|');
+    if (sig === lastToolSignature) {
+      repeatedToolCount++;
+    } else {
+      lastToolSignature = sig;
+      repeatedToolCount = 1;
     }
-    res.write(buildToolProgressChunk(requestId, body.model, activeTc.id, activeTc.name, 'completed', toolResult.content));
+    if (repeatedToolCount >= 3) {
+      const guardMsg = '\n\n[已自动中止：检测到模型连续重复相同的工具调用，请补充更明确的指令或更换模型]';
+      allContent += guardMsg;
+      emitChunk({ content: guardMsg });
+      return allContent;
+    }
 
-    // 检测 AI 是否连续多轮只调工具不输出文本
-    // reasoning_content（思考过程）也算有效输出，防止思考模型过早被强制停止
-    if (allContent.length > 0 || currentReasoning.length > 0) lastTextRound = round;
+    // Execute all builtin tool calls in this round
+    const toolResults: Array<{ role: string; tool_call_id: string; name: string; content: string }> = [];
+    for (const tc of toolCalls) {
+      res.write(buildToolProgressChunk(requestId, body.model, tc.id, tc.name, 'executing'));
+      let result: { role: string; tool_call_id: string; content: string };
+      try {
+        result = await executeBuiltinTool({ name: tc.name, arguments: tc.args, tool_call_id: tc.id }, sessionId);
+      } catch (e: any) {
+        result = { role: 'tool', tool_call_id: tc.id, content: `Error: ${e.message}` };
+      }
+      res.write(buildToolProgressChunk(requestId, body.model, tc.id, tc.name, 'completed', result.content));
+      toolResults.push({ ...result, name: tc.name });
+    }
 
-    // 构建 follow-up 消息
+    // Per-round text check (fixed: previously checked accumulated allContent.length)
+    if (roundContent.trim().length > 0) {
+      lastTextRound = round;
+    }
+
     const newMessages = [...(currentBody.messages || [])];
-    if (round - lastTextRound >= 20 && round < maxRounds - 2) {
-      // 连续 20+ 轮无有效输出才提示总结
+    if (round - lastTextRound >= 8 && round < maxRounds - 1) {
       newMessages.push({
         role: 'system',
-        content: 'You have used many tool calls. Based on the information you have gathered so far, please provide a comprehensive answer to the user\'s original question now. Do not call additional tools.',
+        content: 'You have executed multiple tool rounds without replying to the user. Please summarize your progress and answer the user now.',
       });
     }
-    // DeepSeek 等模型在思考模式下，assistant 消息必须包含原始响应中的
-    // reasoning_content，否则返回 400: "The reasoning_content in the thinking
-    // mode must be passed back to the API"
+
     newMessages.push({
       role: 'assistant',
-      content: null,
+      content: roundContent || null,
       ...(currentReasoning ? { reasoning_content: currentReasoning } : {}),
-      tool_calls: [{
-        id: activeTc.id,
+      tool_calls: toolCalls.map(tc => ({
+        id: tc.id,
         type: 'function',
         function: {
-          name: activeTc.name,
-          arguments: activeTc.args,
-          ...(activeTc.thought_signature ? { thought_signature: activeTc.thought_signature } : {}),
+          name: tc.name,
+          arguments: tc.args,
+          ...(tc.thought_signature ? { thought_signature: tc.thought_signature } : {}),
         },
-        ...(activeTc.extra ? { extra_content: activeTc.extra } : {}),
-      }],
+        ...(tc.extra ? { extra_content: tc.extra } : {}),
+      })),
     });
-    newMessages.push(toolResult);
+    for (const tr of toolResults) {
+      newMessages.push(tr);
+    }
+
     currentBody = { ...currentBody, messages: newMessages, stream: true };
   }
 
-  console.log('[streamWithBuiltinTools] Exceeded max rounds, returning:', allContent.length);
+  const limitMsg = '\n\n[已达到单次对话最大工具调用轮数限制，已停止继续执行]';
+  allContent += limitMsg;
+  emitChunk({ content: limitMsg });
   return allContent;
 }
 

@@ -22,6 +22,7 @@
     "lint": "eslint src/frontend",
     "migrate": "tsx src/scripts/migrate.ts",
     "migrate:model-targets": "tsx src/scripts/migrate-model-targets.ts",
+    "migrate:v2": "tsx src/scripts/migrate-v2-schema.ts",
     "migrate:uids": "tsx src/scripts/migrate-user-uids.ts",
     "seed:admin": "tsx src/scripts/seed-admin.ts"
   },
@@ -34,7 +35,6 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@emailjs/nodejs": "^5.0.2",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@fontsource/lexend": "^5.2.11",
@@ -43,6 +43,7 @@
     "@mui/icons-material": "^7.3.9",
     "@mui/material": "^7.3.8",
     "@mui/system": "^7.3.8",
+    "@poupe/material-color-utilities": "^0.4.1",
     "archiver": "^7.0.1",
     "axios": "^1.7.7",
     "bcryptjs": "^3.0.3",
@@ -66,6 +67,7 @@
     "react-router-dom": "^7.13.1",
     "recharts": "^3.8.1",
     "remark-gfm": "^4.0.1",
+    "resend": "^6.43.1",
     "typescript": "^5.9.3",
     "unzipper": "^0.12.3",
     "uuid": "^11.1.0",
@@ -101,5 +103,6 @@
     "typescript-eslint": "^8.48.0",
     "vite": "^8.0.0",
     "zstd-codec": "^0.1.5"
-  }
+  },
+  "packageManager": "pnpm@11.21.0+sha512.521705bce689924eac72f5a3587122f362689ef6571e55ba80076fd637c11132ecffada26fad4ea79c485bfddbfd3d5a2a5b05805a77e893de71ec8a6cca3bb1"
 }

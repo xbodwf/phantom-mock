@@ -1,12 +1,20 @@
-import type { ForwardVariant, Model, ModelTarget } from '../types.js';
+import type { ForwardProtocol, ForwardVariant, Model, ModelTarget } from '../types.js';
 
 export type TargetRequestKind = 'request' | 'stream';
 
-function legacyVariant(model: Model, kind: TargetRequestKind): ForwardVariant {
-  if (model.api_type === 'google') {
+function effectiveLegacyProtocol(model: Model, providerApiType?: ForwardProtocol): ForwardProtocol {
+  return model.api_type || providerApiType || 'openai';
+}
+
+function legacyVariant(model: Model, kind: TargetRequestKind, providerApiType?: ForwardProtocol): ForwardVariant {
+  const protocol = effectiveLegacyProtocol(model, providerApiType);
+  if (protocol === 'google') {
     return kind === 'stream' ? 'stream-generate-content' : 'generate-content';
   }
-  if (model.api_type === 'anthropic') return 'messages';
+  if (protocol === 'anthropic') return 'messages';
+  if (model.type === 'responses') return 'responses';
+  if (model.type === 'embedding') return 'embeddings';
+  if (model.type === 'rerank') return 'rerank';
   return 'chat-completions';
 }
 
@@ -25,7 +33,8 @@ function variantMatches(target: ModelTarget, variant: ForwardVariant, kind: Targ
 export function selectModelTarget(
   model: Model,
   requestedVariant: ForwardVariant,
-  kind: TargetRequestKind = 'request'
+  kind: TargetRequestKind = 'request',
+  providerApiType?: ForwardProtocol
 ): ModelTarget {
   const targets = (model.targets || [])
     .filter(target => target.enabled !== false)
@@ -50,30 +59,34 @@ export function selectModelTarget(
   const exact = targets.find(target => variantMatches(target, requestedVariant, kind));
   if (exact) return exact;
 
-  const legacy = targets.find(target => target.variant === legacyVariant(model, kind));
+  const legacy = targets.find(target => target.variant === legacyVariant(model, kind, providerApiType));
   if (legacy) return legacy;
 
+  const protocol = effectiveLegacyProtocol(model, providerApiType);
   return {
     id: 'legacy-default',
-    protocol: model.api_type || 'openai',
-    variant: legacyVariant(model, kind),
+    protocol,
+    variant: legacyVariant(model, kind, providerApiType),
     model: model.forwardModelName,
     path: model.api_url_path,
     streamPath: model.api_url_path_2,
     providerId: model.providerId,
     nodeId: model.nodeId,
+    authMode: model.authMode,
   };
 }
 
 export function applyModelTarget(
   model: Model,
   requestedVariant: ForwardVariant,
-  kind: TargetRequestKind = 'request'
+  kind: TargetRequestKind = 'request',
+  providerApiType?: ForwardProtocol
 ): Model {
-  const target = selectModelTarget(model, requestedVariant, kind);
+  const target = selectModelTarget(model, requestedVariant, kind, providerApiType);
   return {
     ...model,
     api_type: target.protocol,
+    authMode: target.authMode || model.authMode,
     forwardModelName: target.model || model.forwardModelName,
     api_url_path: target.path || model.api_url_path,
     api_url_path_2: target.streamPath || model.api_url_path_2,

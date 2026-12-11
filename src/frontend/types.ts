@@ -170,7 +170,8 @@ export interface Model {
   providerId?: string;            // 关联提供商ID
   nodeId?: string;                // 关联节点ID
   nodeGroupId?: string;           // 关联节点组ID（节点组调度优先）
-  api_type?: 'openai' | 'anthropic' | 'google' | 'azure' | 'custom';
+  api_type?: ForwardProtocol;
+  authMode?: ForwardAuthMode;
   api_url_path?: string;          // 相对路径，如 /v1/chat/completions
   api_url_path_2?: string;        // 第二相对路径：图片编辑(openai) / 流式转发(gemini)
   api_url_templates?: ApiUrlTemplates;
@@ -189,15 +190,30 @@ export interface Model {
   };
 }
 
+export type ForwardProtocol = 'openai' | 'anthropic' | 'google' | 'azure' | 'custom';
+export type ForwardAuthMode = 'header' | 'query' | 'both';
+export type ForwardVariant =
+  | 'chat-completions'
+  | 'responses'
+  | 'messages'
+  | 'generate-content'
+  | 'stream-generate-content'
+  | 'embeddings'
+  | 'rerank'
+  | 'image-generations'
+  | 'image-edits'
+  | 'custom';
+
 export interface ModelTarget {
   id: string;
-  protocol: 'openai' | 'anthropic' | 'google' | 'azure' | 'custom';
-  variant: string;
+  protocol: ForwardProtocol;
+  variant: ForwardVariant;
   model?: string;
   path?: string;
   streamPath?: string;
   providerId?: string;
   nodeId?: string;
+  authMode?: ForwardAuthMode;
   enabled?: boolean;
   priority?: number;
   headers?: Record<string, string>;

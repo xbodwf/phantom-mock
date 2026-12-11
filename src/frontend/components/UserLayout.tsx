@@ -729,16 +729,20 @@ export function UserLayout({ children }: UserLayoutProps) {
         }}
       >
         {/* 内容区域 */}
-        <Box sx={{
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: (location.pathname === '/chat' || location.pathname.startsWith('/chat/session/')) ? 'hidden' : 'auto',
-          width: '100%',
-          minHeight: 0,
-          height: 0,
-          position: 'relative',
-        }}>
+        <Box
+          key={location.pathname}
+          className="page-root"
+          sx={{
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: (location.pathname === '/chat' || location.pathname.startsWith('/chat/session/')) ? 'hidden' : 'auto',
+            width: '100%',
+            minHeight: 0,
+            height: 0,
+            position: 'relative',
+          }}
+        >
           {children}
         </Box>
       </Box>

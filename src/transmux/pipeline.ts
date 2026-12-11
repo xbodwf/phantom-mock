@@ -198,7 +198,7 @@ export async function transmuxStream(
       if (evt.type === 'start' && !emittedStart) {
         emittedStart = true;
       }
-      if (evt.type === 'done' || evt.type === 'usage') {
+      if (evt.type === 'done') {
         sawDone = true;
       }
       const sse = entryAdapter.serializeStreamEvent(evt, request.requestedModel, entryState, request.entryVariant);

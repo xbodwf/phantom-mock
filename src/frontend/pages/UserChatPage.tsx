@@ -636,32 +636,35 @@ interface ReasoningBlockProps {
 
 const ReasoningBlock = memo(function ReasoningBlock({ content, isStreaming }: ReasoningBlockProps) {
   const { t = (key: string, defaultValue?: string) => defaultValue || key } = useTranslation();
-  const [expanded, setExpanded] = useState(!isStreaming);
+  const [expanded, setExpanded] = useState(false);
   const theme = useTheme();
-
-  useEffect(() => {
-    if (!isStreaming) setExpanded(true);
-  }, [isStreaming]);
+  const charCount = content?.length || 0;
+  const previewTail = charCount > 160 ? `…${content.slice(-160)}` : content;
 
   return (
     <Box sx={{ mb: 1.5 }}>
       <Box
-        onClick={() => setExpanded(!expanded)}
+        onClick={() => setExpanded(v => !v)}
         sx={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: 0.5,
+          gap: 0.75,
+          px: 1.25,
+          py: 0.5,
+          borderRadius: 9999,
+          bgcolor: 'surfaceContainer',
+          border: `1px solid ${theme.palette.outlineVariant}`,
           cursor: 'pointer',
           userSelect: 'none',
           color: 'text.secondary',
-          '&:hover': { color: 'text.primary' },
-          transition: 'color 0.15s',
+          '&:hover': { color: 'text.primary', borderColor: theme.palette.outline },
+          transition: 'all 0.15s',
         }}
       >
         <Box
           sx={{
-            width: 4,
-            height: 4,
+            width: 6,
+            height: 6,
             borderRadius: '50%',
             bgcolor: isStreaming ? 'primary.main' : 'text.disabled',
             animation: isStreaming ? 'reasoning-pulse 1.2s ease-in-out infinite' : 'none',
@@ -671,44 +674,52 @@ const ReasoningBlock = memo(function ReasoningBlock({ content, isStreaming }: Re
             },
           }}
         />
-        <Typography variant="caption" sx={{ fontSize: '0.75rem', fontWeight: 500 }}>
-          {isStreaming ? t('chat.reasoning', '推理中...') : t('chat.reasoned', '已完成推理')}
+        <Typography variant="caption" sx={{ fontSize: '0.75rem', fontWeight: 600 }}>
+          {isStreaming
+            ? `${t('chat.reasoning', '推理中...')} (${charCount} 字)`
+            : `${t('chat.reasoned', '已完成推理')} · ${charCount} 字`}
         </Typography>
-        {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
       </Box>
+
+      {isStreaming && !expanded && previewTail && (
+        <Box
+          sx={{
+            mt: 0.75,
+            px: 1.5,
+            py: 0.75,
+            borderRadius: 2,
+            bgcolor: 'surfaceContainerLowest',
+            border: `1px solid ${theme.palette.outlineVariant}`,
+            fontSize: '0.78rem',
+            color: 'text.secondary',
+            lineHeight: 1.5,
+            maxHeight: 56,
+            overflow: 'hidden',
+            whiteSpace: 'pre-wrap',
+          }}
+        >
+          {previewTail}
+        </Box>
+      )}
+
       <Collapse in={expanded}>
         <Box
           sx={{
-            mt: 0.5,
-            pl: 1.5,
-            ml: 1,
-            borderLeft: 2,
-            borderColor: 'divider',
+            mt: 0.75,
+            p: 1.5,
+            borderRadius: 2.5,
+            bgcolor: 'surfaceContainerLowest',
+            border: `1px solid ${theme.palette.outlineVariant}`,
             fontSize: '0.8125rem',
             color: 'text.secondary',
             lineHeight: 1.7,
             whiteSpace: 'pre-wrap',
+            maxHeight: 360,
+            overflowY: 'auto',
           }}
         >
           {content}
-          {isStreaming && (
-            <Box
-              component="span"
-              sx={{
-                display: 'inline-block',
-                width: 6,
-                height: 14,
-                ml: 0.5,
-                verticalAlign: 'middle',
-                bgcolor: 'text.disabled',
-                animation: 'reasoning-cursor 0.8s step-end infinite',
-                '@keyframes reasoning-cursor': {
-                  '0%, 100%': { opacity: 1 },
-                  '50%': { opacity: 0 },
-                },
-              }}
-            />
-          )}
         </Box>
       </Collapse>
     </Box>
@@ -806,85 +817,76 @@ function formatToolLine(tool: ToolCall): string {
 }
 
 const ToolCallBlock = memo(function ToolCallBlock({ toolCalls }: ToolCallBlockProps) {
-  const { t = (key: string, defaultValue?: string) => defaultValue || key } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
+  const theme = useTheme();
   const anyExecuting = toolCalls.some(tc => tc.status === 'executing');
   const allDone = toolCalls.every(tc => tc.status === 'completed');
+  const [expanded, setExpanded] = useState(anyExecuting);
 
+  useEffect(() => {
+    if (anyExecuting) setExpanded(true);
+  }, [anyExecuting]);
+
+  const activeTool = toolCalls.find(tc => tc.status === 'executing');
   const label = anyExecuting
-    ? '工具调用中...'
+    ? `正在执行: ${activeTool?.name || '工具'} (${toolCalls.filter(t => t.status === 'completed').length}/${toolCalls.length})`
     : allDone
-    ? `已完成 ${toolCalls.length} 个工具`
-    : `${toolCalls.length} 个工具`;
+      ? `已完成 ${toolCalls.length} 个工具调用`
+      : `${toolCalls.length} 个工具调用`;
 
   const content = toolCalls.map(t => formatToolLine(t)).join('\n');
 
   return (
     <Box sx={{ mb: 1.5 }}>
       <Box
-        onClick={() => setExpanded(!expanded)}
+        onClick={() => setExpanded(v => !v)}
         sx={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: 0.5,
+          gap: 0.75,
+          px: 1.25,
+          py: 0.5,
+          borderRadius: 9999,
+          bgcolor: 'surfaceContainer',
+          border: `1px solid ${theme.palette.outlineVariant}`,
           cursor: 'pointer',
           userSelect: 'none',
           color: 'text.secondary',
-          '&:hover': { color: 'text.primary' },
-          transition: 'color 0.15s',
+          '&:hover': { color: 'text.primary', borderColor: theme.palette.outline },
+          transition: 'all 0.15s',
         }}
       >
         <Box
           sx={{
-            width: 4,
-            height: 4,
+            width: 6,
+            height: 6,
             borderRadius: '50%',
-            bgcolor: anyExecuting ? 'primary.main' : allDone ? '#22c55e' : 'text.disabled',
+            bgcolor: anyExecuting ? 'primary.main' : allDone ? 'success.main' : 'text.disabled',
             animation: anyExecuting ? 'reasoning-pulse 1.2s ease-in-out infinite' : 'none',
-            '@keyframes reasoning-pulse': {
-              '0%, 100%': { opacity: 0.4, transform: 'scale(1)' },
-              '50%': { opacity: 1, transform: 'scale(1.3)' },
-            },
           }}
         />
-        <Typography variant="caption" sx={{ fontSize: '0.75rem', fontWeight: 500 }}>
+        <Typography variant="caption" sx={{ fontSize: '0.75rem', fontWeight: 600 }}>
           {label}
         </Typography>
-        {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
       </Box>
       <Collapse in={expanded}>
         <Box
           sx={{
-            mt: 0.5,
-            pl: 1.5,
-            ml: 1,
-            borderLeft: 2,
-            borderColor: 'divider',
-            fontSize: '0.8125rem',
-            color: 'text.secondary',
-            lineHeight: 1.7,
-            whiteSpace: 'pre-wrap',
+            mt: 0.75,
+            p: 1.5,
+            borderRadius: 2.5,
+            bgcolor: 'surfaceContainerLowest',
+            border: `1px solid ${theme.palette.outlineVariant}`,
+            fontSize: '0.78rem',
             fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+            color: 'text.secondary',
+            lineHeight: 1.65,
+            whiteSpace: 'pre-wrap',
+            maxHeight: 280,
+            overflowY: 'auto',
           }}
         >
           {content}
-          {anyExecuting && (
-            <Box
-              component="span"
-              sx={{
-                display: 'inline-block',
-                width: 6,
-                height: 14,
-                verticalAlign: 'middle',
-                bgcolor: 'text.disabled',
-                animation: 'reasoning-cursor 0.8s step-end infinite',
-                '@keyframes reasoning-cursor': {
-                  '0%, 100%': { opacity: 1 },
-                  '50%': { opacity: 0 },
-                },
-              }}
-            />
-          )}
         </Box>
       </Collapse>
     </Box>

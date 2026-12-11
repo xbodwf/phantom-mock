@@ -60,7 +60,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useServer } from '../contexts/ServerContext';
-import type { Model, ModelTarget, ModelUpdateParams, Provider, Node } from '../types';
+import type { ForwardAuthMode, Model, ModelTarget, ModelUpdateParams, Provider, Node } from '../types';
+import { RequestPreviewPanel } from './models/RequestPreviewPanel';
+import { TargetListEditor } from './models/TargetListEditor';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 
@@ -182,6 +184,7 @@ interface FormData {
   api_url_path: string;           // 相对路径
   api_url_path_2: string;         // 第二相对路径：图片编辑(openai) / 流式转发(gemini)
   api_type: ApiType;
+  authMode?: ForwardAuthMode;
   forwardModelName: string;       // 转发时使用的模型名称
   api_url_templates: {
     chat: string;
@@ -228,6 +231,7 @@ const defaultFormData: FormData = {
   api_url_path: '',
   api_url_path_2: '',
   api_type: 'openai',
+  authMode: 'header',
   forwardModelName: '',
   api_url_templates: {
     chat: '',
@@ -398,6 +402,7 @@ export default function ModelManager() {
         api_url_path,
         api_url_path_2: model.api_url_path_2 || '',
         api_type: model.api_type || 'openai',
+        authMode: model.authMode || 'header',
         forwardModelName: model.forwardModelName || '',
         api_url_templates: {
           chat: model.api_url_templates?.chat || '',
@@ -481,6 +486,7 @@ export default function ModelManager() {
       nodeId,
       nodeGroupId,
       api_type: formData.api_type || undefined,
+      authMode: formData.api_type === 'google' ? (formData.authMode || 'header') : undefined,
       forwardModelName: formData.forwardModelName || undefined,
       api_url_path: formData.api_url_path.trim() || undefined,
       api_url_path_2: formData.api_url_path_2.trim() || undefined,
@@ -1025,7 +1031,17 @@ export default function ModelManager() {
                     <Select
                       value={formData.providerId}
                       label={t('models.manager.selectProvider', '选择提供商')}
-                      onChange={(e) => setFormData({ ...formData, providerId: e.target.value })}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        const matched = providers.find(p => p.id === nextId);
+                        const nextApiType = (matched?.api_type as ApiType) || formData.api_type;
+                        setFormData({
+                          ...formData,
+                          providerId: nextId,
+                          api_type: nextApiType,
+                          authMode: nextApiType === 'google' ? (formData.authMode || 'header') : formData.authMode,
+                        });
+                      }}
                     >
                       {providers.length === 0 ? (
                         <MenuItem disabled value="">
@@ -1034,7 +1050,7 @@ export default function ModelManager() {
                       ) : (
                         providers.map(p => (
                           <MenuItem key={p.id} value={p.id}>
-                            {p.name} ({p.slug})
+                            {p.name} ({p.slug} · {p.api_type})
                           </MenuItem>
                         ))
                       )}
@@ -1104,6 +1120,7 @@ export default function ModelManager() {
                       setFormData({
                         ...formData,
                         api_type: nextApiType,
+                        authMode: nextApiType === 'google' ? (formData.authMode || 'header') : formData.authMode,
                         api_url_path: getTemplateValueByApiType(nextApiType, formData.api_url_templates),
                       });
                     }}
@@ -1115,6 +1132,22 @@ export default function ModelManager() {
                     <MenuItem value="custom">{t('models.manager.customApi')}</MenuItem>
                   </Select>
                 </FormControl>
+
+                {/* Gemini 鉴权方式 */}
+                {formData.api_type === 'google' && (
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Gemini 鉴权方式 (Auth Mode)</InputLabel>
+                    <Select
+                      value={formData.authMode || 'header'}
+                      label="Gemini 鉴权方式 (Auth Mode)"
+                      onChange={(e) => setFormData({ ...formData, authMode: e.target.value as ForwardAuthMode })}
+                    >
+                      <MenuItem value="header">Header (x-goog-api-key) — 推荐</MenuItem>
+                      <MenuItem value="query">URL Query (?key=...)</MenuItem>
+                      <MenuItem value="both">Header + Query 同时附带</MenuItem>
+                    </Select>
+                  </FormControl>
+                )}
 
                 {/* 相对路径 */}
                 {(formData.forwardingMode === 'provider' || formData.forwardingMode === 'node') && (
@@ -1155,16 +1188,35 @@ export default function ModelManager() {
                   />
                 )}
 
-                <TextField
-                  label="目标协议端点 JSON"
-                  fullWidth
-                  multiline
-                  minRows={4}
-                  value={formData.targets_json}
-                  onChange={(e) => setFormData({ ...formData, targets_json: e.target.value })}
-                  placeholder={'[{"id":"chat","protocol":"openai","variant":"chat-completions"}]'}
-                  helperText="同一模型可配置多个协议变体；留空则使用旧版转发字段"
-                  size="small"
+                <TargetListEditor
+                  targets={formData.targets || []}
+                  onChange={(nextTargets) =>
+                    setFormData({
+                      ...formData,
+                      targets: nextTargets,
+                      targets_json: nextTargets.length > 0 ? JSON.stringify(nextTargets, null, 2) : '',
+                    })
+                  }
+                  providers={providers}
+                  defaultProtocol={formData.api_type}
+                />
+
+                <RequestPreviewPanel
+                  payload={{
+                    id: formData.id || 'preview-model',
+                    owned_by: formData.owned_by,
+                    type: formData.type,
+                    api_type: formData.api_type,
+                    authMode: formData.authMode,
+                    api_url_path: formData.api_url_path,
+                    api_url_path_2: formData.api_url_path_2,
+                    forwardModelName: formData.forwardModelName,
+                    forwardingMode: formData.forwardingMode,
+                    providerId: formData.providerId || undefined,
+                    nodeId: formData.nodeId || undefined,
+                    nodeGroupId: formData.nodeGroupId || undefined,
+                    targets: formData.targets,
+                  }}
                 />
                 
                 <FormControlLabel

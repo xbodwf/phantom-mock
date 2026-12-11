@@ -65,6 +65,8 @@ export type ForwardVariant =
   | 'image-edits'
   | 'custom';
 
+export type ForwardAuthMode = 'header' | 'query' | 'both';
+
 /** A model may expose several upstream protocol variants. */
 export interface ModelTarget {
   id: string;
@@ -76,6 +78,7 @@ export interface ModelTarget {
   providerId?: string;
   nodeId?: string;
   headers?: Record<string, string>;
+  authMode?: ForwardAuthMode;
   enabled?: boolean;
   priority?: number;
 }
@@ -271,6 +274,7 @@ export interface Model {
   api_key?: string; // 模型关联的API密钥（用于转发）
   api_base_url?: string; // API基础URL（用于转发）
   api_type?: 'openai' | 'anthropic' | 'google' | 'azure' | 'custom'; // API接口类型（用于转发）
+  authMode?: ForwardAuthMode; // 鉴权注入方式（Google 默认 header: x-goog-api-key，可选 query / both）
   api_url_path?: string; // 相对路径，如 /v1/chat/completions
   api_url_path_2?: string; // 第二相对路径：图片编辑(openai) / 流式转发(gemini)
   api_url_templates?: ApiUrlTemplates; // 按 endpoint 自定义完整转发 URL 模板（已废弃，使用 api_url_path）
@@ -857,11 +861,10 @@ export interface SystemSettings {
   }>; // TCP 客户端配置
   // 邮箱验证配置
   emailVerificationEnabled?: boolean; // 是否启用邮箱验证（默认false）
-  emailjs?: {
-    serviceId: string; // EmailJS Service ID
-    templateId: string; // EmailJS Template ID
-    publicKey: string; // EmailJS Public Key
-    privateKey: string; // EmailJS Private Key
+  resend?: {
+    apiKey?: string; // Resend API Key（可留空，优先使用环境变量 RESEND_API_KEY）
+    from?: string; // 发件人地址，如 noreply@yourdomain.com
+    brandName?: string; // 邮件标题中的品牌名
   };
   // 联系支持配置
   supportEmail?: string; // 联系支持邮箱

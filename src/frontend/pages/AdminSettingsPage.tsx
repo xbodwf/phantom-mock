@@ -21,11 +21,10 @@ import axios from 'axios';
 
 interface EmailSettings {
   emailVerificationEnabled: boolean;
-  emailjs?: {
-    serviceId: string;
-    templateId: string;
-    publicKey: string;
-    privateKey: string;
+  resend?: {
+    apiKey: string;
+    from: string;
+    brandName: string;
   };
   supportEmail?: string;
 }
@@ -38,13 +37,14 @@ export function AdminSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [testEmailTo, setTestEmailTo] = useState('');
+  const [testingEmail, setTestingEmail] = useState(false);
   const [settings, setSettings] = useState<EmailSettings>({
     emailVerificationEnabled: false,
-    emailjs: {
-      serviceId: '',
-      templateId: '',
-      publicKey: '',
-      privateKey: '',
+    resend: {
+      apiKey: '',
+      from: '',
+      brandName: '',
     },
     supportEmail: '',
   });
@@ -65,11 +65,10 @@ export function AdminSettingsPage() {
       });
       setSettings({
         emailVerificationEnabled: response.data.emailVerificationEnabled || false,
-        emailjs: response.data.emailjs || {
-          serviceId: '',
-          templateId: '',
-          publicKey: '',
-          privateKey: '',
+        resend: response.data.resend || {
+          apiKey: '',
+          from: '',
+          brandName: '',
         },
         supportEmail: response.data.supportEmail || '',
       });
@@ -150,72 +149,92 @@ export function AdminSettingsPage() {
 
             <Divider />
 
-            {/* EmailJS 配置 */}
+            {/* Resend 邮件配置 */}
             <Box>
               <Typography variant="h6" sx={{ mb: 2 }}>
-                {t('admin.emailjsConfig')}
+                Resend 邮件服务配置
               </Typography>
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                {t('admin.emailjsConfigDesc')}
+              <Alert severity="info" sx={{ mb: 2 }}>
+                使用 Resend 发送注册验证码与系统邮件。API Key 与发件地址也可通过服务端环境变量 RESEND_API_KEY / EMAIL_FROM 配置。
               </Alert>
 
               <Stack spacing={2}>
                 <TextField
-                  label={t('admin.serviceId')}
-                  value={settings.emailjs?.serviceId || ''}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      emailjs: { ...settings.emailjs!, serviceId: e.target.value },
-                    })
-                  }
-                  fullWidth
-                  disabled={!settings.emailVerificationEnabled}
-                  helperText={t('admin.serviceIdHelper')}
-                />
-
-                <TextField
-                  label={t('admin.templateId')}
-                  value={settings.emailjs?.templateId || ''}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      emailjs: { ...settings.emailjs!, templateId: e.target.value },
-                    })
-                  }
-                  fullWidth
-                  disabled={!settings.emailVerificationEnabled}
-                  helperText={t('admin.templateIdHelper')}
-                />
-
-                <TextField
-                  label={t('admin.publicKey')}
-                  value={settings.emailjs?.publicKey || ''}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      emailjs: { ...settings.emailjs!, publicKey: e.target.value },
-                    })
-                  }
-                  fullWidth
-                  disabled={!settings.emailVerificationEnabled}
-                  helperText={t('admin.publicKeyHelper')}
-                />
-
-                <TextField
-                  label={t('admin.privateKey')}
+                  label="Resend API Key"
                   type="password"
-                  value={settings.emailjs?.privateKey || ''}
+                  value={settings.resend?.apiKey || ''}
                   onChange={(e) =>
                     setSettings({
                       ...settings,
-                      emailjs: { ...settings.emailjs!, privateKey: e.target.value },
+                      resend: { ...settings.resend!, apiKey: e.target.value },
                     })
                   }
+                  placeholder="re_xxxxxxxx..."
                   fullWidth
-                  disabled={!settings.emailVerificationEnabled}
-                  helperText={t('admin.privateKeyHelper')}
+                  helperText="留空则回退读取环境变量 RESEND_API_KEY"
                 />
+
+                <TextField
+                  label="发件人地址 (From)"
+                  value={settings.resend?.from || ''}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      resend: { ...settings.resend!, from: e.target.value },
+                    })
+                  }
+                  placeholder="noreply@yourdomain.com"
+                  fullWidth
+                  helperText="需为在 Resend 控制台验证通过的域名邮箱"
+                />
+
+                <TextField
+                  label="品牌名称 (Brand Name)"
+                  value={settings.resend?.brandName || ''}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      resend: { ...settings.resend!, brandName: e.target.value },
+                    })
+                  }
+                  placeholder="Phantom Mock"
+                  fullWidth
+                  helperText="显示在邮件标题与正文中的站点名称"
+                />
+
+                <Stack direction="row" spacing={1.5} alignItems="center">
+                  <TextField
+                    size="small"
+                    label="测试收件邮箱"
+                    value={testEmailTo}
+                    onChange={(e) => setTestEmailTo(e.target.value)}
+                    placeholder="you@example.com"
+                    sx={{ flex: 1 }}
+                  />
+                  <Button
+                    variant="outlined"
+                    disabled={testingEmail || !testEmailTo.trim()}
+                    onClick={async () => {
+                      setTestingEmail(true);
+                      setError('');
+                      setSuccess('');
+                      try {
+                        await axios.post(
+                          '/api/settings/test-email',
+                          { to: testEmailTo.trim() },
+                          { headers: { Authorization: `Bearer ${token}` } },
+                        );
+                        setSuccess('测试邮件已发送，请查收！');
+                      } catch (err: any) {
+                        setError(err.response?.data?.error || '测试邮件发送失败');
+                      } finally {
+                        setTestingEmail(false);
+                      }
+                    }}
+                  >
+                    {testingEmail ? '发送中...' : '发送测试邮件'}
+                  </Button>
+                </Stack>
               </Stack>
             </Box>
 

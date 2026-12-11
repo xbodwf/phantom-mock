@@ -1,7 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { ThemeProvider, CssBaseline, Box, Typography } from '@mui/material';
-import type { Theme } from '@mui/material';
-import { createTheme } from '@mui/material/styles';
+import { createMd3Theme } from './theme/createAppTheme';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { ServerProvider } from './contexts/ServerContext';
 import { useServer } from './contexts/ServerContext';
@@ -112,126 +111,13 @@ function ModelMarketplaceWrapper() {
   return <ModelMarketplace models={models} />;
 }
 
-// 创建主题的函数
-function createAppTheme(mode: 'light' | 'dark', primaryColor: string, secondaryColor: string): Theme {
-  const isDark = mode === 'dark';
-
-  return createTheme({
-    cssVariables: true,
-    colorSchemes: {
-      dark: isDark,
-      light: !isDark,
-    },
-    palette: {
-      mode,
-      primary: {
-        main: primaryColor,
-        contrastText: isDark ? '#001f2e' : '#ffffff',
-      },
-      secondary: {
-        main: secondaryColor,
-        contrastText: isDark ? '#001d35' : '#ffffff',
-      },
-      background: {
-        default: isDark ? '#0b0d10' : '#ffffff',
-        paper: isDark ? '#14161a' : '#f5f5f5',
-      },
-    },
-    typography: {
-      fontFamily: '"Lexend", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif',
-      h6: {
-        fontWeight: 500,
-      },
-    },
-    shape: {
-      borderRadius: 16,
-    },
-    components: {
-      MuiButton: {
-        styleOverrides: {
-          root: {
-            borderRadius: 20,
-            textTransform: 'none',
-            fontWeight: 500,
-          },
-        },
-      },
-      MuiCard: {
-        styleOverrides: {
-          root: {
-            borderRadius: 16,
-            backgroundImage: 'none',
-            border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(0, 0, 0, 0.08)',
-          },
-        },
-      },
-      MuiPaper: {
-        styleOverrides: {
-          root: {
-            backgroundImage: 'none',
-            borderRadius: 16,
-          },
-        },
-      },
-      MuiDrawer: {
-        styleOverrides: {
-          paper: {
-            borderRight: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(0, 0, 0, 0.08)',
-            borderRadius: 0,
-          },
-        },
-      },
-      MuiAppBar: {
-        styleOverrides: {
-          root: {
-            backgroundImage: 'none',
-            borderBottom: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(0, 0, 0, 0.08)',
-            borderRadius: 0,
-          },
-        },
-      },
-      MuiChip: {
-        styleOverrides: {
-          root: {
-            borderRadius: 8,
-          },
-        },
-      },
-      MuiTextField: {
-        styleOverrides: {
-          root: {
-            '& .MuiOutlinedInput-root': {
-              borderRadius: 12,
-            },
-          },
-        },
-      },
-      MuiDialog: {
-        styleOverrides: {
-          paper: {
-            borderRadius: 28,
-          },
-        },
-      },
-      MuiListItemButton: {
-        styleOverrides: {
-          root: {
-            borderRadius: 28,
-            margin: '4px 12px',
-            '&.Mui-selected': {
-              backgroundColor: isDark ? 'rgba(168, 199, 250, 0.16)' : 'rgba(168, 199, 250, 0.08)',
-            },
-          },
-        },
-      },
-    },
-  });
-}
-
 // 内部应用组件 - 使用 ThemeContext
 function AppContent() {
   const { theme } = useTheme();
-  const muiTheme = createAppTheme(theme.mode as 'light' | 'dark', theme.primaryColor, theme.secondaryColor);
+  const muiTheme = useMemo(
+    () => createMd3Theme(theme.mode as 'light' | 'dark', theme.primaryColor),
+    [theme.mode, theme.primaryColor],
+  );
 
   return (
     <ThemeProvider theme={muiTheme}>

@@ -44,11 +44,10 @@ export interface SystemSettings {
   enabled?: boolean;
   defaultRatio?: number;
   };
-  emailjs?: {
-    serviceId: string;
-    templateId: string;
-    publicKey: string;
-    privateKey: string;
+  resend?: {
+    apiKey?: string;
+    from?: string;
+    brandName?: string;
   };
   forwarderTimeout?: number;
 }

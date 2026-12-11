@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { ChatCompletionRequest, ForwardVariant, Model } from './types.js';
 import { applyModelTarget, selectModelTarget } from './forwarding/targets.js';
+import { resolveEndpointUrl, type ForwardEndpoint } from './forwarding/urlAndHeaders.js';
 import { getProtocolAdapterOrOpenAI, registerProtocolAdapter } from './forwarding/adapters.js';
 import type { Response } from 'express';
 import { generateRequestId } from './responseBuilder.js';
@@ -163,17 +164,59 @@ async function getForwarderTimeoutMs(): Promise<number> {
   return (settings.forwarderTimeout ?? 1000) * 1000;
 }
 
-type ForwardEndpoint =
-  | 'chat'
-  | 'responses'
-  | 'embeddings'
-  | 'rerank'
-  | 'anthropicMessages'
-  | 'geminiGenerateContent'
-  | 'geminiStreamGenerateContent'
-  | 'geminiEmbedContent'
-  | 'imageGenerations'
-  | 'imageEdits';
+export function resolveForwardUrl(
+  model: Model,
+  endpoint: ForwardEndpoint,
+  requestedModel: string,
+  forwardModel: string
+): string {
+  let effectiveBaseUrl = '';
+  let effectiveApiKey = model.api_key || '';
+
+  if (model.forwardingMode === 'provider' && model.providerId) {
+    const provider = getProviderById(model.providerId);
+    if (provider) {
+      effectiveBaseUrl = provider.api_base_url || '';
+      if (provider.keys && provider.keys.length > 0) {
+        const enabledKeys = provider.keys.filter(k => k.enabled);
+        if (enabledKeys.length > 0) {
+          const idx = (provider.rrCursor || 0) % enabledKeys.length;
+          effectiveApiKey = enabledKeys[idx].key || effectiveApiKey;
+        }
+      }
+    }
+  }
+
+  if (model.forwardingMode === 'node' && model.nodeId) {
+    const node = getNodeById(model.nodeId);
+    if (node && node.status === 'online') {
+      throw new Error('Node forwarding should use WebSocket, not HTTP');
+    }
+    throw new Error(`Node ${model.nodeId} is not online`);
+  }
+
+  if (!effectiveBaseUrl && model.api_base_url) {
+    effectiveBaseUrl = model.api_base_url;
+  }
+
+  if (!effectiveApiKey) {
+    throw new Error('Model not configured for forwarding: missing api_key');
+  }
+
+  const customPath = (endpoint === 'imageEdits' || endpoint === 'geminiStreamGenerateContent')
+    ? (model.api_url_path_2 || model.api_url_path)
+    : model.api_url_path;
+
+  return resolveEndpointUrl({
+    baseUrl: effectiveBaseUrl,
+    endpoint,
+    forwardModel,
+    requestedModel,
+    apiKey: effectiveApiKey,
+    customPath,
+    authMode: model.authMode,
+  });
+}
 
 function registerForwardingAdapters(): void {
   const openaiAdapter = {
@@ -198,15 +241,7 @@ function registerForwardingAdapters(): void {
 
 registerForwardingAdapters();
 
-function normalizeBaseUrl(baseUrl: string): string {
- return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-}
-
-function appendPath(baseUrl: string, path: string): string {
- const normalizedBase = normalizeBaseUrl(baseUrl);
- const normalizedPath = path.startsWith('/') ? path : `/${path}`;
- return `${normalizedBase}${normalizedPath}`;
-}
+// resolveForwardUrl moved to forwarding/urlAndHeaders.ts
 
 function toOpenAIResponsesBody(body: ChatCompletionRequest, model: string): any {
   const systemMessages = body.messages.filter(message => message.role === 'system');
@@ -253,112 +288,7 @@ function fromOpenAIResponsesBody(response: any, requestedModel: string): any {
   };
 }
 
-export function resolveForwardUrl(
- model: Model,
- endpoint: ForwardEndpoint,
- requestedModel: string,
- forwardModel: string
-): string {
- // 从 model 或 provider 或 node 获取配置
- let effectiveBaseUrl = '';
- let effectiveApiKey = model.api_key || '';
 
- // 优先级：provider/node 模式 > model 直接配置
- // 如果配置了 provider，从 provider 获取 base URL 和 key
- if (model.forwardingMode === 'provider' && model.providerId) {
- const provider = getProviderById(model.providerId);
- if (provider) {
- effectiveBaseUrl = provider.api_base_url || '';
- // 使用 provider 的 key（轮询选择）
- if (provider.keys && provider.keys.length > 0) {
- const enabledKeys = provider.keys.filter(k => k.enabled);
- if (enabledKeys.length > 0) {
- // 简单轮询
- const idx = (provider.rrCursor || 0) % enabledKeys.length;
- effectiveApiKey = enabledKeys[idx].key || effectiveApiKey;
- }
- }
- }
- }
- 
- // 如果配置了 node，从 node 获取信息（节点通过 WebSocket 连接，不需要 base URL）
- if (model.forwardingMode === 'node' && model.nodeId) {
- const node = getNodeById(model.nodeId);
- if (node && node.status === 'online') {
- // 节点模式下，应该通过 WebSocket 转发，不应该到达这里
- throw new Error('Node forwarding should use WebSocket, not HTTP');
- }
- throw new Error(`Node ${model.nodeId} is not online`);
- }
-
- // 如果 provider/node 模式没有获取到 base URL，使用 model 直接配置的 api_base_url（向后兼容）
- if (!effectiveBaseUrl && model.api_base_url) {
- effectiveBaseUrl = model.api_base_url;
- }
-
- if (!effectiveApiKey) {
- throw new Error('Model not configured for forwarding: missing api_key');
- }
-
-  // 根据 endpoint 选择路径字段
-  const api_url_path = (endpoint === 'imageEdits' || endpoint === 'geminiStreamGenerateContent')
-  ? (model.api_url_path_2 || model.api_url_path)
-  : model.api_url_path;
-  const baseUrl = normalizeBaseUrl(effectiveBaseUrl || '');
-
-   // 如果有 api_url_path，直接拼接
-   if (api_url_path && api_url_path.trim()) {
-  const trimmedPath = api_url_path.trim();
-  const normalizedPath = trimmedPath.startsWith('/') ? trimmedPath : `/${trimmedPath}`;
-  return `${baseUrl}${normalizedPath}`;
-   }
-
-  if (!baseUrl) {
-  throw new Error(`Model not configured for forwarding endpoint: ${endpoint}`);
-  }
-
-   switch (endpoint) {
-   case 'chat':
-  return baseUrl.includes('/chat/completions')
-  ? baseUrl
-   : appendPath(baseUrl, '/chat/completions');
-  case 'embeddings':
-  return baseUrl.includes('/embeddings')
-  ? baseUrl
-  : appendPath(baseUrl, '/embeddings');
-  case 'rerank':
-  return baseUrl.includes('/rerank')
-  ? baseUrl
-  : appendPath(baseUrl, '/rerank');
-  case 'anthropicMessages':
-  // 检查是否已包含/messages或/v1/messages
-  if (baseUrl.includes('/messages')) {
-  return baseUrl;
-  }
-  // 如果baseUrl已包含/v1，直接添加/messages，否则添加/v1/messages
-  if (baseUrl.includes('/v1')) {
-  return appendPath(baseUrl, '/messages');
-  } else {
-  return appendPath(baseUrl, '/v1/messages');
-  }
-  case 'geminiGenerateContent':
-  return `${baseUrl}/v1beta/models/${encodeURIComponent(forwardModel)}:generateContent?key=${encodeURIComponent(effectiveApiKey)}`;
-  case 'geminiStreamGenerateContent':
-  return `${baseUrl}/v1beta/models/${encodeURIComponent(forwardModel)}:streamGenerateContent?key=${encodeURIComponent(effectiveApiKey)}&alt=sse`;
-  case 'geminiEmbedContent':
-  return `${baseUrl}/v1beta/models/${encodeURIComponent(forwardModel)}:embedContent?key=${encodeURIComponent(effectiveApiKey)}`;
-  case 'imageGenerations':
-  return baseUrl.includes('/images/generations')
-  ? baseUrl
-  : appendPath(baseUrl, '/images/generations');
-  case 'imageEdits':
-  return baseUrl.includes('/images/edits')
-  ? baseUrl
-  : appendPath(baseUrl, '/images/edits');
-  default:
-  throw new Error(`Unsupported forwarding endpoint: ${endpoint}`);
-  }
-}
 
 /**
  * 转发请求到真实的 API

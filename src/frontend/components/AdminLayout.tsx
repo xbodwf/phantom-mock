@@ -1,9 +1,7 @@
 import { Box, useTheme, useMediaQuery } from '@mui/material';
+import { useLocation } from 'react-router-dom';
 import { AdminNavBar } from './AdminNavBar';
 import { useSidebar } from '../contexts/SidebarContext';
-
-const DRAWER_WIDTH = 260;
-const COLLAPSED_WIDTH = 72;
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -11,13 +9,13 @@ interface AdminLayoutProps {
 
 export function AdminLayout({ children }: AdminLayoutProps) {
   const theme = useTheme();
+  const location = useLocation();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const { sidebarCollapsed } = useSidebar();
-  // desktop collapsed top-bar height ≈ 56px
   const topBarH = sidebarCollapsed && !isMobile ? '56px' : 0;
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh', maxWidth: '100vw', overflow: 'hidden' }}>
+    <Box sx={{ display: 'flex', minHeight: '100vh', maxWidth: '100vw', overflow: 'hidden', bgcolor: 'background.default' }}>
       <AdminNavBar />
       <Box
         component="main"
@@ -31,11 +29,16 @@ export function AdminLayout({ children }: AdminLayoutProps) {
           maxWidth: '100%',
         }}
       >
-        <Box sx={{ 
-          p: { xs: 1, sm: 2, md: 3 }, 
-          maxWidth: '100%', 
-          overflowX: 'hidden',
-        }}>
+        <Box
+          key={location.pathname}
+          className="page-root"
+          sx={{
+            p: { xs: 1.5, sm: 2.5, md: 3.5 },
+            maxWidth: 1440,
+            mx: 'auto',
+            overflowX: 'hidden',
+          }}
+        >
           {children}
         </Box>
       </Box>

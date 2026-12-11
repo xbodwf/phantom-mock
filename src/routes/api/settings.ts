@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import type { Router as RouterType } from 'express';
 import { getSettings, updateSettings, getServerConfig, updateServerConfig } from '../../storage.js';
 import { adminMiddleware } from '../../middleware.js';
+import { sendTestEmail } from '../../email.js';
 
 const router: RouterType = Router();
 
@@ -34,6 +35,19 @@ router.put('/', adminMiddleware, async (req: Request, res: Response) => {
   } catch (e) {
     res.status(500).json({ error: 'Failed to update settings' });
   }
+});
+
+// POST /api/settings/test-email - 测试 Resend 邮件发送
+router.post('/test-email', adminMiddleware, async (req: Request, res: Response) => {
+  const to = String(req.body?.to || '').trim();
+  if (!to) {
+    return res.status(400).json({ success: false, error: '请填写收件人邮箱' });
+  }
+  const result = await sendTestEmail(to);
+  if (!result.success) {
+    return res.status(400).json(result);
+  }
+  res.json({ success: true });
 });
 
 export default router;

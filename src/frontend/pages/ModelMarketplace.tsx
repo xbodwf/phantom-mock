@@ -207,7 +207,7 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
 
       {/* 模型网格 */}
       {filteredModels.length > 0 ? (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(3, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 3 }}>
+        <Box className="stagger" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(3, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 3 }}>
           {filteredModels.map((model) => (
             <ModelCard
               key={model.id}

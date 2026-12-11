@@ -8,8 +8,10 @@
 import type { Response } from 'express';
 import type { Model } from '../types.js';
 import axios from 'axios';
-import { resolveForwardUrl, getEffectiveApiKey, mergeHeaders } from '../forwarder.js';
+import { resolveForwardUrl, getEffectiveApiKey } from '../forwarder.js';
 import { selectModelTarget, applyModelTarget } from '../forwarding/targets.js';
+import { endpointForTarget, buildForwardHeaders } from '../forwarding/urlAndHeaders.js';
+import { getProviderById } from '../storage.js';
 import type { TransmuxProtocol, TransmuxAdapter } from './types.js';
 import { transmuxCall, transmuxStream, type TransmuxTarget } from './pipeline.js';
 import { getAdapter } from './registry.js';
@@ -50,37 +52,6 @@ export function shouldPassthrough(entryVariant: string, targetProtocol: string, 
   return entryVariant === targetVariant;
 }
 
-/** (协议, 变体) -> resolveForwardUrl 使用的 endpoint */
-function endpointForTarget(protocol: string, variant: string): 'chat' | 'responses' | 'anthropicMessages' | 'geminiGenerateContent' | 'geminiStreamGenerateContent' | 'geminiEmbedContent' | 'embeddings' | 'rerank' | 'imageGenerations' | 'imageEdits' {
-  if (protocol === 'anthropic') return 'anthropicMessages';
-  if (protocol === 'google') {
-    if (variant === 'embeddings' || variant === 'geminiEmbedContent') return 'geminiEmbedContent';
-    return variant === 'stream-generate-content' ? 'geminiStreamGenerateContent' : 'geminiGenerateContent';
-  }
-  if (variant === 'responses') return 'responses';
-  if (variant === 'embeddings') return 'embeddings';
-  if (variant === 'rerank') return 'rerank';
-  if (variant === 'image-generations') return 'imageGenerations';
-  if (variant === 'image-edits') return 'imageEdits';
-  return 'chat';
-}
-
-function headersForTarget(protocol: string, apiKey: string, model: Model): Record<string, string> {
-  const base = { 'Content-Type': 'application/json' };
-  if (protocol === 'anthropic') {
-    return mergeHeaders(model.defaultHeaders, {
-      ...base,
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    });
-  }
-  if (protocol === 'google') {
-    // gemini key 由 resolveForwardUrl 拼在 URL 上
-    return mergeHeaders(model.defaultHeaders, base);
-  }
-  return mergeHeaders(model.defaultHeaders, { ...base, Authorization: `Bearer ${apiKey}` });
-}
-
 export interface TransmuxForwardOptions {
   /** 运行时模型（已完成 provider 密钥轮询） */
   model: Model;
@@ -100,17 +71,26 @@ export interface TransmuxForwardResult {
 }
 
 function resolveTarget(model: Model, entryVariant: string, stream: boolean): { target: TransmuxTarget; runtimeModel: Model } | null {
-  const selected = selectModelTarget(model, entryVariant as any, stream ? 'stream' : 'request');
-  const runtimeModel = applyModelTarget(model, selected.variant as any, stream ? 'stream' : 'request');
+  const initialProvider = model.providerId ? getProviderById(model.providerId) : undefined;
+  const selected = selectModelTarget(model, entryVariant as any, stream ? 'stream' : 'request', initialProvider?.api_type);
+  const runtimeModel = applyModelTarget(model, selected.variant as any, stream ? 'stream' : 'request', initialProvider?.api_type);
 
-  const protocol = (selected.protocol as TransmuxProtocol) ?? 'openai';
+  const effectiveProvider = runtimeModel.providerId ? getProviderById(runtimeModel.providerId) : initialProvider;
+  const protocol = (selected.protocol as TransmuxProtocol) ?? effectiveProvider?.api_type ?? 'openai';
   const variant = selected.variant;
   const forwardModel = runtimeModel.forwardModelName || runtimeModel.id || '';
 
   const endpoint = endpointForTarget(protocol, variant);
   const url = resolveForwardUrl(runtimeModel, endpoint as any, model.id, forwardModel);
   const apiKey = getEffectiveApiKey(runtimeModel);
-  const headers = headersForTarget(protocol, apiKey, runtimeModel);
+  const headers = buildForwardHeaders({
+    protocol,
+    apiKey,
+    authMode: selected.authMode || runtimeModel.authMode,
+    providerHeaders: effectiveProvider?.defaultHeaders,
+    modelHeaders: model.defaultHeaders,
+    targetHeaders: selected.headers,
+  });
 
   return {
     target: {
@@ -294,8 +274,9 @@ export async function transmuxImageForward(opts: TransmuxMediaForwardOptions): P
         const fieldName = f.fieldname || 'image';
         form.append(fieldName, new Blob([fileBuffer], { type: f.mimetype || 'image/png' } as BlobPropertyBag), f.originalname);
       }
+      const { 'Content-Type': _ct, 'content-type': _ctLower, ...uploadHeaders } = target.headers;
       response = await axios.post(target.url, form, {
-        headers: { Authorization: target.headers.Authorization },
+        headers: uploadHeaders,
         timeout: 120000,
         maxContentLength: Infinity,
         maxBodyLength: Infinity,

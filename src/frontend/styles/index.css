@@ -1,0 +1,66 @@
+/* MD3 Emphasized motion & surface polish aligned with Modrift */
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.page-root {
+  animation: rise-in 0.32s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.stagger > * {
+  animation: rise-in 0.36s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.stagger > *:nth-child(1) { animation-delay: 0.02s; }
+.stagger > *:nth-child(2) { animation-delay: 0.05s; }
+.stagger > *:nth-child(3) { animation-delay: 0.08s; }
+.stagger > *:nth-child(4) { animation-delay: 0.11s; }
+.stagger > *:nth-child(5) { animation-delay: 0.14s; }
+.stagger > *:nth-child(6) { animation-delay: 0.17s; }
+.stagger > *:nth-child(n+7) { animation-delay: 0.2s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .page-root,
+  .stagger > * {
+    animation: fade-in 0.15s linear both;
+  }
+}
+
+.MuiButtonBase-root,
+.MuiChip-root,
+.MuiAvatar-root,
+.MuiTooltip-tooltip {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.45);
+}

@@ -116,21 +116,30 @@ function extractPartsText(parts: any[]): string {
 // ==================== 上游：IR -> Gemini body ====================
 
 function toGoogleRequest(ir: IRRequest): any {
+  // Build tool_call_id -> function name map so OpenAI tool results (which lack name) resolve properly
+  const toolCallIdToName = new Map<string, string>();
+  for (const m of ir.messages) {
+    for (const p of m.parts ?? []) {
+      if (p.type === 'tool-call' && p.id && p.name) {
+        toolCallIdToName.set(p.id, p.name);
+      }
+    }
+  }
+
   const systemMessages = ir.messages.filter(m => m.role === 'system');
   const contents = ir.messages
     .filter(m => m.role !== 'system')
     .map(m => {
-      const role = m.role === 'assistant' ? 'model' : m.role === 'tool' ? 'function' : 'user';
+      const role = m.role === 'assistant' ? 'model' : 'user';
       const parts: any[] = [];
-      const msgParts = m.parts ?? (m.content ? [{ type: 'text', text: m.content }] : []);
+      const msgParts = m.parts ?? (m.content ? [{ type: 'text' as const, text: m.content }] : []);
       for (const p of msgParts) {
         if (p.type === 'text') {
-          parts.push({ text: p.text });
+          if (p.text) parts.push({ text: p.text });
         } else if (p.type === 'image') {
           if (p.data) {
             parts.push({ inlineData: { mimeType: p.media_type ?? 'image/png', data: p.data } });
           } else if (p.url) {
-            // Gemini 原生不支持任意 http(s) 图片 URL；用 fileData 表达，或降级文本
             if (p.url.startsWith('gs://') || p.url.startsWith('http')) {
               parts.push({ fileData: { mimeType: p.media_type ?? 'image/png', fileUri: p.url } });
             } else {
@@ -140,17 +149,26 @@ function toGoogleRequest(ir: IRRequest): any {
         } else if (p.type === 'tool-call') {
           parts.push({ functionCall: { name: p.name, args: safeJsonParse(p.arguments, {}) } });
         } else if (p.type === 'tool-result') {
-          parts.push({ functionResponse: { name: p.name ?? '', response: safeJsonParse(p.content, {}) } });
+          const resolvedName = p.name || (p.tool_call_id ? toolCallIdToName.get(p.tool_call_id) : undefined) || 'tool';
+          const parsedResp = safeJsonParse(p.content, null);
+          const responseObj = isPlainObject(parsedResp)
+            ? parsedResp
+            : { result: parsedResp !== null ? parsedResp : (p.content ?? '') };
+          parts.push({ functionResponse: { name: resolvedName, response: responseObj } });
         }
       }
       return { role, parts };
-    });
+    })
+    .filter(c => c.parts.length > 0);
 
   const body: any = {};
   if (systemMessages.length > 0) {
-    body.systemInstruction = {
-      parts: systemMessages.map(m => ({ text: m.content ?? '' })),
-    };
+    const sysParts = systemMessages
+      .flatMap(m => m.parts ? m.parts.filter(p => p.type === 'text').map(p => ({ text: (p as any).text })) : (m.content ? [{ text: m.content }] : []))
+      .filter(p => p.text);
+    if (sysParts.length > 0) {
+      body.systemInstruction = { parts: sysParts };
+    }
   }
   body.contents = contents;
 
@@ -158,7 +176,9 @@ function toGoogleRequest(ir: IRRequest): any {
   if (ir.params.temperature !== undefined) gc.temperature = ir.params.temperature;
   if (ir.params.top_p !== undefined) gc.topP = ir.params.top_p;
   if (ir.params.max_tokens !== undefined) gc.maxOutputTokens = ir.params.max_tokens;
-  if (ir.params.stop !== undefined) gc.stopSequences = ir.params.stop;
+  if (ir.params.stop !== undefined) {
+    gc.stopSequences = Array.isArray(ir.params.stop) ? ir.params.stop : [ir.params.stop];
+  }
   if (ir.params.response_format !== undefined) {
     gc.responseMimeType = (ir.params.response_format as any)?.type === 'json_object' ? 'application/json' : 'text/plain';
   }
@@ -196,13 +216,18 @@ function fromGoogleResponse(body: any, ctx: AdapterContext): IRResponse {
   const candidate = body?.candidates?.[0];
   const parts = candidate?.content?.parts ?? [];
   let content = '';
+  let reasoning = '';
   const toolCalls: IRResponse['tool_calls'] = [];
   for (const part of parts) {
     if (part?.text) {
-      content += part.text;
+      if (part.thought === true) {
+        reasoning += part.text;
+      } else {
+        content += part.text;
+      }
     } else if (part?.functionCall && part.functionCall.name) {
       toolCalls.push({
-        id: part.functionCall.id ?? `call_${Date.now()}`,
+        id: part.functionCall.id ?? `call_${Date.now()}_${toolCalls.length}`,
         name: part.functionCall.name,
         arguments: JSON.stringify(part.functionCall.args ?? {}),
         extra_content: typeof part.functionCall.thought_signature === 'string' ? part.functionCall.thought_signature : undefined,
@@ -214,6 +239,7 @@ function fromGoogleResponse(body: any, ctx: AdapterContext): IRResponse {
     id: `chatcmpl-${Date.now()}`,
     model: ctx.model,
     content,
+    ...(reasoning ? { reasoning } : {}),
     tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
     finish_reason: candidate?.finishReason === 'STOP' ? 'stop'
       : candidate?.finishReason === 'MAX_TOKENS' ? 'length'
@@ -241,13 +267,18 @@ function fromGoogleStreamEvent(payload: any, state: StreamState, ctx: AdapterCon
   const parts = candidates[0]?.content?.parts ?? [];
   for (const part of parts) {
     if (part?.text) {
-      events.push({ type: 'text', text: part.text });
+      if (part.thought === true) {
+        events.push({ type: 'reasoning', text: part.text });
+      } else {
+        events.push({ type: 'text', text: part.text });
+      }
     } else if (part?.functionCall && part.functionCall.name) {
       const fc = part.functionCall;
+      const callIdx = state.contentBlockIndex++;
       events.push({
         type: 'tool-call',
-        index: 0,
-        id: fc.id ?? `call_${Date.now()}`,
+        index: callIdx,
+        id: fc.id ?? `call_${Date.now()}_${callIdx}`,
         name: fc.name,
         arguments: JSON.stringify(fc.args ?? {}),
       });
@@ -338,11 +369,13 @@ function serializeGoogleStreamEvent(
       : evt.finish_reason === 'length' ? 'MAX_TOKENS'
       : (evt.finish_reason ?? null);
   } else if (evt.type === 'usage') {
-    finishReason = evt.finish_reason === 'stop' ? 'STOP'
-      : evt.finish_reason === 'length' ? 'MAX_TOKENS'
-      : (evt.finish_reason ?? null);
+    if (evt.finish_reason) {
+      finishReason = evt.finish_reason === 'stop' ? 'STOP'
+        : evt.finish_reason === 'length' ? 'MAX_TOKENS'
+        : evt.finish_reason;
+    }
   }
-  if (parts.length === 0 && !finishReason) return null;
+  if (parts.length === 0 && !finishReason && evt.type !== 'usage') return null;
   const payload: any = {
     candidates: [{
       content: { parts, role: 'model' },

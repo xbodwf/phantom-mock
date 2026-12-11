@@ -13,9 +13,9 @@ interface ThemeContextType {
 
 const defaultTheme: ThemeConfig = {
   mode: 'dark',
-  primaryColor: '#a8c7fa',
-  secondaryColor: '#d1e8ff',
-  accentColor: '#64b5f6',
+  primaryColor: '#2563eb',
+  secondaryColor: '#60a5fa',
+  accentColor: '#3b82f6',
 };
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
