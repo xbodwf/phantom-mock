@@ -115,6 +115,17 @@ function extractPartsText(parts: any[]): string {
 
 // ==================== 上游：IR -> Gemini body ====================
 
+function sanitizeGeminiSchema(schema: any): any {
+  if (!schema || typeof schema !== 'object') return schema;
+  if (Array.isArray(schema)) return schema.map(sanitizeGeminiSchema);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(schema)) {
+    if (k === '$schema' || k === 'additionalProperties') continue;
+    out[k] = sanitizeGeminiSchema(v);
+  }
+  return out;
+}
+
 function toGoogleRequest(ir: IRRequest): any {
   // Build tool_call_id -> function name map so OpenAI tool results (which lack name) resolve properly
   const toolCallIdToName = new Map<string, string>();
@@ -190,7 +201,7 @@ function toGoogleRequest(ir: IRRequest): any {
         const fd: Record<string, unknown> = {
           name: t.function.name,
           ...(t.function.description ? { description: t.function.description } : {}),
-          ...(t.function.parameters ? { parameters: t.function.parameters } : {}),
+          ...(t.function.parameters ? { parameters: sanitizeGeminiSchema(t.function.parameters) } : {}),
         };
         if (t.function.thought_signature) fd.thought_signature = t.function.thought_signature;
         return fd;

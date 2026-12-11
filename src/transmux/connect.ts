@@ -179,7 +179,20 @@ export async function transmuxForwardStream(
     }, res, onStreamData);
     return true;
   } catch (error: any) {
-    console.error('[Transmux] stream forward failed:', error?.message);
+    let detail = '';
+    if (error?.response?.data) {
+      if (typeof error.response.data.on === 'function') {
+        detail = await new Promise<string>((resolve) => {
+          const chunks: Buffer[] = [];
+          error.response.data.on('data', (c: Buffer) => chunks.push(c));
+          error.response.data.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+          error.response.data.on('error', () => resolve(''));
+        });
+      } else {
+        detail = typeof error.response.data === 'string' ? error.response.data : JSON.stringify(error.response.data);
+      }
+    }
+    console.error(`[Transmux] stream forward failed (${error?.response?.status ?? 'ERR'}) ${target.url.replace(/([?&]key=)[^&]+/gi, '$1***')}:`, error?.message, detail.slice(0, 800));
     return false;
   }
 }
