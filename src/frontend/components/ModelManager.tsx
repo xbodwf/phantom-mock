@@ -378,6 +378,31 @@ export default function ModelManager() {
       const templateKey = getTemplateKeyByApiType((model.api_type || 'openai') as ApiType);
       const api_url_path = model.api_url_path || model.api_url_templates?.[templateKey] || '';
       
+      const initialTargets: ModelTarget[] | undefined =
+        model.targets && model.targets.length > 0
+          ? model.targets
+          : forwardingMode === 'provider'
+            ? [
+                {
+                  id: 'default',
+                  protocol: (model.api_type || 'openai') as ApiType,
+                  variant:
+                    model.api_type === 'google'
+                      ? 'generate-content'
+                      : model.api_type === 'anthropic'
+                        ? 'messages'
+                        : 'chat-completions',
+                  model: model.forwardModelName || undefined,
+                  path: api_url_path || undefined,
+                  streamPath: model.api_url_path_2 || undefined,
+                  providerId: model.providerId || undefined,
+                  authMode: model.authMode || (model.api_type === 'google' ? 'header' : undefined),
+                  enabled: true,
+                  priority: 0,
+                },
+              ]
+            : undefined;
+
       setFormData({
         id: model.id,
         owned_by: model.owned_by,
@@ -393,8 +418,8 @@ export default function ModelManager() {
         pricing_cache_read: model.pricing?.cacheRead || 0,
         tiered_base_on: model.pricing?.tieredPricing?.baseOn || 'total',
          tiered_tiers: model.pricing?.tieredPricing?.tiers || [{ min: 0, max: null, pricePerToken: 0 }],
-         targets: model.targets,
-         targets_json: model.targets ? JSON.stringify(model.targets, null, 2) : '',
+         targets: initialTargets,
+         targets_json: initialTargets ? JSON.stringify(initialTargets, null, 2) : '',
         forwardingMode,
         providerId: model.providerId || '',
         nodeId: model.nodeId || '',
@@ -439,8 +464,8 @@ export default function ModelManager() {
   const handleSave = async () => {
     if (!formData.id.trim()) return;
 
-    let targets: ModelTarget[] | undefined;
-    if (formData.targets_json.trim()) {
+    let targets: ModelTarget[] | undefined = formData.targets && formData.targets.length > 0 ? formData.targets : undefined;
+    if (!targets && formData.targets_json.trim()) {
       try {
         const parsed = JSON.parse(formData.targets_json);
         if (!Array.isArray(parsed)) throw new Error('targets must be an array');
@@ -450,6 +475,13 @@ export default function ModelManager() {
         return;
       }
     }
+
+    const primaryTarget = targets?.[0];
+    const syncedApiType = (primaryTarget?.protocol || formData.api_type || 'openai') as ApiType;
+    const syncedAuthMode = primaryTarget?.authMode || (syncedApiType === 'google' ? (formData.authMode || 'header') : undefined);
+    const syncedForwardModel = primaryTarget?.model || formData.forwardModelName || undefined;
+    const syncedPath = primaryTarget?.path || formData.api_url_path.trim() || undefined;
+    const syncedStreamPath = primaryTarget?.streamPath || formData.api_url_path_2.trim() || undefined;
 
     // 根据转发模式设置相关字段
     const forwardingMode = formData.forwardingMode;
@@ -485,11 +517,11 @@ export default function ModelManager() {
       providerId,
       nodeId,
       nodeGroupId,
-      api_type: formData.api_type || undefined,
-      authMode: formData.api_type === 'google' ? (formData.authMode || 'header') : undefined,
-      forwardModelName: formData.forwardModelName || undefined,
-      api_url_path: formData.api_url_path.trim() || undefined,
-      api_url_path_2: formData.api_url_path_2.trim() || undefined,
+      api_type: syncedApiType,
+      authMode: syncedAuthMode,
+      forwardModelName: syncedForwardModel,
+      api_url_path: syncedPath,
+      api_url_path_2: syncedStreamPath,
       supported_features: formData.supported_features ? formData.supported_features.split(',').map(s => s.trim()).filter(Boolean) : undefined,
       icon: formData.icon || undefined,
       allowManualReply: formData.allowManualReply,
@@ -1035,11 +1067,39 @@ export default function ModelManager() {
                         const nextId = e.target.value;
                         const matched = providers.find(p => p.id === nextId);
                         const nextApiType = (matched?.api_type as ApiType) || formData.api_type;
+                        const nextVariant =
+                          nextApiType === 'google'
+                            ? 'generate-content'
+                            : nextApiType === 'anthropic'
+                              ? 'messages'
+                              : 'chat-completions';
+                        const existingTargets = formData.targets || [];
+                        const nextTargets: ModelTarget[] = existingTargets.length === 0
+                          ? [{
+                              id: 'default',
+                              protocol: nextApiType,
+                              variant: nextVariant,
+                              authMode: nextApiType === 'google' ? 'header' : undefined,
+                              enabled: true,
+                              priority: 0,
+                            }]
+                          : existingTargets.map((t, idx) =>
+                              idx === 0 && !t.providerId
+                                ? {
+                                    ...t,
+                                    protocol: nextApiType,
+                                    variant: nextVariant,
+                                    authMode: nextApiType === 'google' ? (t.authMode || 'header') : undefined,
+                                  }
+                                : t
+                            );
                         setFormData({
                           ...formData,
                           providerId: nextId,
                           api_type: nextApiType,
-                          authMode: nextApiType === 'google' ? (formData.authMode || 'header') : formData.authMode,
+                          authMode: nextApiType === 'google' ? 'header' : undefined,
+                          targets: nextTargets,
+                          targets_json: JSON.stringify(nextTargets, null, 2),
                         });
                       }}
                     >
@@ -1109,74 +1169,8 @@ export default function ModelManager() {
                   </FormControl>
                 )}
 
-                {/* API 类型 */}
-                <FormControl fullWidth size="small">
-                  <InputLabel>{t('models.manager.apiType')}</InputLabel>
-                  <Select
-                    value={formData.api_type}
-                    label={t('models.manager.apiType')}
-                    onChange={(e) => {
-                      const nextApiType = e.target.value as ApiType;
-                      setFormData({
-                        ...formData,
-                        api_type: nextApiType,
-                        authMode: nextApiType === 'google' ? (formData.authMode || 'header') : formData.authMode,
-                        api_url_path: getTemplateValueByApiType(nextApiType, formData.api_url_templates),
-                      });
-                    }}
-                  >
-                    <MenuItem value="openai">OpenAI</MenuItem>
-                    <MenuItem value="anthropic">Anthropic (Claude)</MenuItem>
-                    <MenuItem value="google">Google (Gemini)</MenuItem>
-                    <MenuItem value="azure">Azure OpenAI</MenuItem>
-                    <MenuItem value="custom">{t('models.manager.customApi')}</MenuItem>
-                  </Select>
-                </FormControl>
-
-                {/* Gemini 鉴权方式 */}
-                {formData.api_type === 'google' && (
-                  <FormControl fullWidth size="small">
-                    <InputLabel>Gemini 鉴权方式 (Auth Mode)</InputLabel>
-                    <Select
-                      value={formData.authMode || 'header'}
-                      label="Gemini 鉴权方式 (Auth Mode)"
-                      onChange={(e) => setFormData({ ...formData, authMode: e.target.value as ForwardAuthMode })}
-                    >
-                      <MenuItem value="header">Header (x-goog-api-key) — 推荐</MenuItem>
-                      <MenuItem value="query">URL Query (?key=...)</MenuItem>
-                      <MenuItem value="both">Header + Query 同时附带</MenuItem>
-                    </Select>
-                  </FormControl>
-                )}
-
-                {/* 相对路径 */}
-                {(formData.forwardingMode === 'provider' || formData.forwardingMode === 'node') && (
-                  <TextField
-                    label={t('models.manager.apiUrlPath', 'API 相对路径')}
-                    fullWidth
-                    value={formData.api_url_path}
-                    onChange={(e) => setFormData({ ...formData, api_url_path: e.target.value })}
-                    placeholder="/v1/chat/completions"
-                    size="small"
-                    helperText={t('models.manager.apiUrlPathHelper', '生图/普通转发；留空则自动拼接')}
-                  />
-                )}
-
-                {/* 第二相对路径：图片编辑(openai) / 流式转发(gemini) */}
-                {(formData.forwardingMode === 'provider' || formData.forwardingMode === 'node') && (
-                  <TextField
-                    label={t('models.manager.apiUrlPath2', 'API 相对路径 2')}
-                    fullWidth
-                    value={formData.api_url_path_2}
-                    onChange={(e) => setFormData({ ...formData, api_url_path_2: e.target.value })}
-                    placeholder="/v1/images/edits"
-                    size="small"
-                    helperText={t('models.manager.apiUrlPath2Helper', '图片编辑(openai)/流式转发(gemini)；留空则使用路径1')}
-                  />
-                )}
-
-                {/* 转发模型名称 */}
-                {(formData.forwardingMode === 'provider' || formData.forwardingMode === 'node') && (
+                {/* 节点模式下的转发模型名称 */}
+                {formData.forwardingMode === 'node' && (
                   <TextField
                     label={t('models.manager.forwardModelName', '转发模型名称')}
                     fullWidth
@@ -1188,29 +1182,32 @@ export default function ModelManager() {
                   />
                 )}
 
-                <TargetListEditor
-                  targets={formData.targets || []}
-                  onChange={(nextTargets) =>
-                    setFormData({
-                      ...formData,
-                      targets: nextTargets,
-                      targets_json: nextTargets.length > 0 ? JSON.stringify(nextTargets, null, 2) : '',
-                    })
-                  }
-                  providers={providers}
-                  defaultProtocol={formData.api_type}
-                />
+                {/* 提供商模式：统一使用 Targets 路由表 + 实时请求预览 */}
+                {formData.forwardingMode === 'provider' && (
+                  <TargetListEditor
+                    targets={formData.targets || []}
+                    onChange={(nextTargets) =>
+                      setFormData({
+                        ...formData,
+                        targets: nextTargets,
+                        targets_json: nextTargets.length > 0 ? JSON.stringify(nextTargets, null, 2) : '',
+                      })
+                    }
+                    providers={providers}
+                    defaultProtocol={formData.api_type}
+                  />
+                )}
 
                 <RequestPreviewPanel
                   payload={{
                     id: formData.id || 'preview-model',
                     owned_by: formData.owned_by,
                     type: formData.type,
-                    api_type: formData.api_type,
-                    authMode: formData.authMode,
-                    api_url_path: formData.api_url_path,
-                    api_url_path_2: formData.api_url_path_2,
-                    forwardModelName: formData.forwardModelName,
+                    api_type: formData.targets?.[0]?.protocol || formData.api_type,
+                    authMode: formData.targets?.[0]?.authMode || formData.authMode,
+                    api_url_path: formData.targets?.[0]?.path || formData.api_url_path,
+                    api_url_path_2: formData.targets?.[0]?.streamPath || formData.api_url_path_2,
+                    forwardModelName: formData.targets?.[0]?.model || formData.forwardModelName,
                     forwardingMode: formData.forwardingMode,
                     providerId: formData.providerId || undefined,
                     nodeId: formData.nodeId || undefined,

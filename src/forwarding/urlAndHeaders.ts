@@ -65,6 +65,7 @@ export function resolveEndpointUrl(params: ResolveEndpointUrlParams): string {
   if (params.customPath && params.customPath.trim()) {
     let rawPath = params.customPath.trim()
       .replace(/\{baseUrl\}/g, baseUrl)
+      .replace(/\{model\}/g, encodeURIComponent(forwardModel))
       .replace(/\{forwardModel\}/g, encodeURIComponent(forwardModel))
       .replace(/\{requestedModel\}/g, encodeURIComponent(requestedModel))
       .replace(/\{apiKey\}/g, encodeURIComponent(apiKey));

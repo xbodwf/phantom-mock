@@ -80,6 +80,7 @@ router.post('/', adminMiddleware, async (req: Request, res: Response) => {
   }
 
   try {
+    const primaryTarget = Array.isArray(targets) && targets.length > 0 ? targets[0] : undefined;
     const newModel = await storageAddModel({
       id,
       owned_by: owned_by || 'custom',
@@ -88,14 +89,14 @@ router.post('/', adminMiddleware, async (req: Request, res: Response) => {
       aliases,
       max_output_tokens,
       pricing,
-      api_type,
-      authMode,
+      api_type: primaryTarget?.protocol ?? api_type,
+      authMode: primaryTarget?.authMode ?? authMode,
       api_base_url,
       api_key,
-      api_url_path,
-      api_url_path_2,
+      api_url_path: primaryTarget?.path ?? api_url_path,
+      api_url_path_2: primaryTarget?.streamPath ?? api_url_path_2,
       api_url_templates,
-      forwardModelName,
+      forwardModelName: primaryTarget?.model ?? forwardModelName,
       defaultHeaders,
       supported_features,
       require_api_key: require_api_key ?? true, // 默认需要 API Key
@@ -287,6 +288,7 @@ router.put('/:id(*)', adminMiddleware, async (req: Request, res: Response) => {
       }
     }
 
+    const primaryTarget = Array.isArray(targets) && targets.length > 0 ? targets[0] : undefined;
     const updated = await storageUpdateModel(id, {
       ...(newId && newId !== id ? { id: newId } : {}), // 只在需要修改ID时才传递
       owned_by,
@@ -295,14 +297,14 @@ router.put('/:id(*)', adminMiddleware, async (req: Request, res: Response) => {
       aliases,
       max_output_tokens,
       pricing,
-      api_type,
-      authMode,
+      api_type: primaryTarget?.protocol ?? api_type,
+      authMode: primaryTarget?.authMode ?? authMode,
       api_base_url,
       api_key,
-      api_url_path,
-      api_url_path_2,
+      api_url_path: primaryTarget?.path ?? api_url_path,
+      api_url_path_2: primaryTarget?.streamPath ?? api_url_path_2,
       api_url_templates,
-      forwardModelName,
+      forwardModelName: primaryTarget?.model ?? forwardModelName,
       defaultHeaders,
       supported_features,
       require_api_key,

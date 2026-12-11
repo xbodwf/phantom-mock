@@ -267,10 +267,11 @@ export function TargetListEditor({
                   <TextField
                     size="small"
                     fullWidth
-                    label="自定义路径 (可选)"
+                    label="非流式路径 (可选)"
                     value={target.path || ''}
                     onChange={(e) => updateAt(idx, { path: e.target.value || undefined })}
-                    placeholder="/v1/chat/completions"
+                    placeholder="/v1/.../models/{model}:generateContent"
+                    helperText="支持 {model} 占位符，留空按协议自动拼接"
                   />
 
                   <TextField
@@ -279,7 +280,8 @@ export function TargetListEditor({
                     label="流式路径 (可选)"
                     value={target.streamPath || ''}
                     onChange={(e) => updateAt(idx, { streamPath: e.target.value || undefined })}
-                    placeholder="留空则使用自定义路径"
+                    placeholder="/v1/.../models/{model}:streamGenerateContent"
+                    helperText="支持 {model} 占位符，留空则复用非流式路径"
                   />
                 </Stack>
               </Box>
