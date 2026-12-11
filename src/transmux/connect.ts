@@ -80,7 +80,10 @@ function resolveTarget(model: Model, entryVariant: string, stream: boolean): { t
   const variant = selected.variant;
   const forwardModel = runtimeModel.forwardModelName || runtimeModel.id || '';
 
-  const endpoint = endpointForTarget(protocol, variant);
+  const effectiveVariant = protocol === 'google' && (variant === 'generate-content' || variant === 'stream-generate-content')
+    ? (stream ? 'stream-generate-content' : 'generate-content')
+    : variant;
+  const endpoint = endpointForTarget(protocol, effectiveVariant);
   const url = resolveForwardUrl(runtimeModel, endpoint as any, model.id, forwardModel);
   const apiKey = getEffectiveApiKey(runtimeModel);
   const headers = buildForwardHeaders({
