@@ -112,10 +112,12 @@ export async function transmuxForward(opts: TransmuxForwardOptions): Promise<Tra
   }
   const { target } = resolved;
 
-  // 同协议直出：零转换，直接透传原始请求体
+  // 同协议直出：零转换，直接透传原始请求体（Google Gemini 请求体不允许包含 model 字段）
   if (shouldPassthrough(opts.entryVariant, target.protocol, target.variant)) {
     try {
-      const forwardBody = { ...opts.body, model: target.model };
+      const forwardBody = target.protocol === 'google'
+        ? (() => { const { model: _m, ...rest } = opts.body || {}; return rest; })()
+        : { ...opts.body, model: target.model };
       const response = await axios.post(target.url, forwardBody, {
         headers: target.headers,
         timeout: 120000,
@@ -156,9 +158,12 @@ export async function transmuxForwardStream(
   if (!resolved) return false;
   const { target } = resolved;
 
-  // 同协议直出：SSE 流直接透传
+  // 同协议直出：SSE 流直接透传（Google Gemini 请求体不允许包含 model 字段）
   if (shouldPassthrough(opts.entryVariant, target.protocol, target.variant)) {
-    return passthroughStream(target, { ...opts.body, model: target.model }, res, onStreamData);
+    const forwardBody = target.protocol === 'google'
+      ? (() => { const { model: _m, ...rest } = opts.body || {}; return rest; })()
+      : { ...opts.body, model: target.model };
+    return passthroughStream(target, forwardBody, res, onStreamData);
   }
 
   try {

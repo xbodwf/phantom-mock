@@ -18,13 +18,26 @@ function legacyVariant(model: Model, kind: TargetRequestKind, providerApiType?: 
   return 'chat-completions';
 }
 
+const CHAT_LIKE_VARIANTS = new Set<ForwardVariant>([
+  'chat-completions',
+  'responses',
+  'messages',
+  'generate-content',
+  'stream-generate-content',
+]);
+
 function variantMatches(target: ModelTarget, variant: ForwardVariant, kind: TargetRequestKind): boolean {
   if (target.variant === variant) return true;
-  if (variant === 'chat-completions') {
-    if (kind === 'stream') {
-      return ['chat-completions', 'responses', 'messages', 'stream-generate-content'].includes(target.variant);
+  if (variant === 'generate-content' || variant === 'stream-generate-content') {
+    if (target.variant === 'generate-content' || target.variant === 'stream-generate-content') {
+      return true;
     }
-    return ['chat-completions', 'responses', 'messages', 'generate-content'].includes(target.variant);
+  }
+  if (CHAT_LIKE_VARIANTS.has(variant)) {
+    if (kind === 'stream') {
+      return ['chat-completions', 'responses', 'messages', 'stream-generate-content', 'generate-content'].includes(target.variant);
+    }
+    return ['chat-completions', 'responses', 'messages', 'generate-content', 'stream-generate-content'].includes(target.variant);
   }
   return false;
 }
@@ -41,17 +54,19 @@ export function selectModelTarget(
     .sort((a, b) => {
       const score = (target: ModelTarget) => {
         if (target.variant === requestedVariant) return 100;
-        if (requestedVariant !== 'chat-completions') return 0;
+        if (!CHAT_LIKE_VARIANTS.has(requestedVariant)) return 0;
         if (kind === 'stream') {
           return target.variant === 'stream-generate-content' ? 90
             : target.variant === 'responses' ? 80
             : target.variant === 'messages' ? 70
-            : target.variant === 'chat-completions' ? 60 : 0;
+            : target.variant === 'chat-completions' ? 60
+            : target.variant === 'generate-content' ? 50 : 0;
         }
         return target.variant === 'generate-content' ? 90
           : target.variant === 'responses' ? 80
           : target.variant === 'messages' ? 70
-          : target.variant === 'chat-completions' ? 60 : 0;
+          : target.variant === 'chat-completions' ? 60
+          : target.variant === 'stream-generate-content' ? 50 : 0;
       };
       return score(b) - score(a) || (a.priority || 0) - (b.priority || 0);
     });
