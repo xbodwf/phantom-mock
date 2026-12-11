@@ -289,7 +289,8 @@ async function streamWithBuiltinTools(
         });
 
         if (axiosResp.status !== 200) {
-          console.error('[streamWithBuiltinTools] Upstream returned', axiosResp.status);
+          const safeUrl = url.replace(/([?&]key=)[^&]+/gi, '$1***');
+          console.error(`[streamWithBuiltinTools] Upstream returned ${axiosResp.status} for ${protocol} ${safeUrl}`);
           currentBody = { ...currentBody, stream: false };
           round--;
           consecutiveErrors++;

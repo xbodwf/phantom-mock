@@ -221,7 +221,9 @@ async function passthroughStream(
     });
     return true;
   } catch (error: any) {
-    console.error('[Transmux] passthrough stream failed:', error?.message);
+    const safeUrl = target.url.replace(/([?&]key=)[^&]+/gi, '$1***');
+    const status = error?.response?.status;
+    console.error(`[Transmux] passthrough stream failed (${status ?? 'ERR'}) ${safeUrl}:`, error?.message);
     return false;
   }
 }

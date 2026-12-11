@@ -130,7 +130,8 @@ export function resolveEndpointUrl(params: ResolveEndpointUrlParams): string {
           : params.endpoint === 'geminiEmbedContent'
             ? 'embedContent'
             : 'generateContent';
-      const prefix = /\/v\d+(beta)?$/i.test(baseUrl) ? '' : '/v1beta';
+      const hasVersionInPath = /\/v\d+(beta\d*)?(\/|$)/i.test(baseUrl);
+      const prefix = hasVersionInPath ? '' : '/v1beta';
       let url = `${baseUrl}${prefix}/models/${encodeURIComponent(forwardModel)}:${action}`;
       if (params.endpoint === 'geminiStreamGenerateContent') {
         url = appendQueryParam(url, 'alt', 'sse');
