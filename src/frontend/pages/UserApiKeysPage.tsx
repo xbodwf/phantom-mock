@@ -30,8 +30,11 @@ import {
   MenuItem,
   Checkbox,
   FormControlLabel,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import { Copy, Trash2, Plus, Edit2 } from 'lucide-react';
+import { PageHeader } from '../components/ui/PageHeader';
 import { useAuth } from '../contexts/AuthContext';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { copyToClipboard } from '../utils/clipboard';
@@ -40,6 +43,8 @@ import type { ApiKey } from '../../types.js';
 
 export function UserApiKeysPage() {
   const navigate = useNavigate();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const { user, token } = useAuth();
   const { t } = useTranslation();
   const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
@@ -160,36 +165,20 @@ export function UserApiKeysPage() {
   }
 
   return (
-    <Box sx={{ 
-      height: '100%', 
-      display: 'flex', 
-      flexDirection: 'column',
-      overflow: 'hidden',
-    }}>
-      <Box sx={{ 
-        flex: 1, 
-        overflow: 'auto',
-        p: { xs: 2, sm: 3 },
-      }}>
-        <Container maxWidth="lg" sx={{ px: { xs: 0, sm: 1 } }}>
-          <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'center' }, mb: 3, gap: 2 }}>
-            <Box>
-              <Typography variant="h4" sx={{ fontWeight: 600, mb: 1, fontSize: { xs: '1.5rem', sm: '2rem' } }}>
-                {t('apiKeys.title')}
-              </Typography>
-              <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                {t('apiKeys.description')}
-              </Typography>
-            </Box>
-            <Button
-              variant="contained"
-              startIcon={<Plus size={20} />}
-              onClick={() => setShowCreateDialog(true)}
-              size="small"
-            >
-              {t('apiKeys.createKey')}
-            </Button>
-          </Box>
+    <Container maxWidth="lg" sx={{ py: 1 }}>
+      <PageHeader
+        title={t('apiKeys.title')}
+        subtitle={t('apiKeys.description')}
+        actions={
+          <Button
+            variant="contained"
+            startIcon={<Plus size={18} />}
+            onClick={() => setShowCreateDialog(true)}
+          >
+            {t('apiKeys.createKey')}
+          </Button>
+        }
+      />
 
       {error && (
         <Alert severity="error" sx={{ mb: 3 }}>
@@ -226,6 +215,42 @@ export function UserApiKeysPage() {
             <Typography sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
               {t('apiKeys.noApiKeys')}
             </Typography>
+          ) : isMobile ? (
+            <Stack spacing={1.5} className="stagger">
+              {apiKeys.map((apiKey) => (
+                <Box
+                  key={apiKey.id}
+                  sx={{
+                    p: 2,
+                    borderRadius: 3,
+                    bgcolor: 'surfaceContainer',
+                    border: '1px solid',
+                    borderColor: 'outlineVariant',
+                  }}
+                >
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                    <Typography variant="subtitle2" fontWeight={700}>{apiKey.name}</Typography>
+                    <Chip
+                      label={apiKey.enabled ? t('common.active') : t('common.disabled')}
+                      color={apiKey.enabled ? 'success' : 'error'}
+                      size="small"
+                    />
+                  </Stack>
+                  <Typography variant="caption" sx={{ fontFamily: 'monospace', display: 'block', mb: 1, color: 'text.secondary', wordBreak: 'break-all' }}>
+                    {apiKey.key || `${apiKey.id.slice(0, 8)}...`}
+                  </Typography>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center">
+                    <Typography variant="caption" color="text.secondary">
+                      创建于 {new Date(apiKey.createdAt).toLocaleDateString()}
+                    </Typography>
+                    <Stack direction="row" spacing={0.5}>
+                      <IconButton size="small" onClick={() => handleEditKey(apiKey)}><Edit2 size={16} /></IconButton>
+                      <IconButton size="small" color="error" onClick={() => handleDeleteKey(apiKey.id)}><Trash2 size={16} /></IconButton>
+                    </Stack>
+                  </Stack>
+                </Box>
+              ))}
+            </Stack>
           ) : (
             <TableContainer>
               <Table size="small">
@@ -287,8 +312,6 @@ export function UserApiKeysPage() {
           )}
         </CardContent>
       </Card>
-        </Container>
-      </Box>
 
       {/* 创建 API Key 对话框 */}
       <Dialog
@@ -423,6 +446,6 @@ export function UserApiKeysPage() {
           {success}
         </Alert>
       </Snackbar>
-    </Box>
+    </Container>
   );
 }

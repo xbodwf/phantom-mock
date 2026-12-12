@@ -11,6 +11,9 @@ import {
   Stack,
   Alert,
 } from '@mui/material';
+import { Users, Shield, Key, Cpu, Wallet, TrendingUp, Activity, DollarSign } from 'lucide-react';
+import { PageHeader } from '../components/ui/PageHeader';
+import { StatCard } from '../components/ui/StatCard';
 import { useAuth } from '../contexts/AuthContext';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import axios from 'axios';
@@ -77,16 +80,11 @@ export function AdminDashboard() {
   }
 
   return (
-    <Container maxWidth="lg" sx={{ py: 4 }}>
-      {/* 头部 */}
-      <Box sx={{ mb: 4 }}>
-        <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>
-          {t('admin.dashboard')}
-        </Typography>
-        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-          {t('admin.systemOverview')}
-        </Typography>
-      </Box>
+    <Container maxWidth="lg" sx={{ py: 1 }}>
+      <PageHeader
+        title={t('admin.dashboard')}
+        subtitle={t('admin.systemOverview')}
+      />
 
       {error && (
         <Alert severity="error" sx={{ mb: 3 }}>
@@ -95,106 +93,58 @@ export function AdminDashboard() {
       )}
 
       {/* 系统统计 */}
-      <Typography variant="h6" sx={{ fontWeight: 600, mb: 2 }}>
+      <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.75 }}>
         {t('admin.systemStatistics')}
       </Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 3, mb: 4 }}>
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('admin.totalUsers')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {stats?.totalUsers || 0}
-            </Typography>
-            <Typography variant="caption" sx={{ color: 'success.main' }}>
-              {stats?.activeUsers || 0} {t('common.active')}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('admin.adminUsers')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {stats?.adminUsers || 0}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('admin.totalApiKeys')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {stats?.totalApiKeys || 0}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('admin.totalModels')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {stats?.totalModels || 0}
-            </Typography>
-          </CardContent>
-        </Card>
+      <Box className="stagger" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2.5, mb: 3.5 }}>
+        <StatCard
+          label={t('admin.totalUsers')}
+          value={stats?.totalUsers || 0}
+          subtext={`${stats?.activeUsers || 0} ${t('common.active')}`}
+          icon={<Users size={18} />}
+        />
+        <StatCard
+          label={t('admin.adminUsers')}
+          value={stats?.adminUsers || 0}
+          icon={<Shield size={18} />}
+        />
+        <StatCard
+          label={t('admin.totalApiKeys')}
+          value={stats?.totalApiKeys || 0}
+          icon={<Key size={18} />}
+        />
+        <StatCard
+          label={t('admin.totalModels')}
+          value={stats?.totalModels || 0}
+          icon={<Cpu size={18} />}
+        />
       </Box>
 
       {/* 使用统计 */}
-      <Typography variant="h6" sx={{ fontWeight: 600, mb: 2 }}>
+      <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.75 }}>
         {t('admin.usageAnalytics')}
       </Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 3, mb: 4 }}>
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('admin.totalBalance')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {formatCurrency(usageStats?.totalBalance || 0, 2)}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('admin.averageBalance')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {formatCurrency(usageStats?.averageBalance || 0, 2)}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('admin.totalUsage')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {usageStats?.totalUsage || 0} tokens
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('admin.totalCost')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {formatCurrency(usageStats?.totalCost || 0)}
-            </Typography>
-          </CardContent>
-        </Card>
+      <Box className="stagger" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2.5, mb: 3.5 }}>
+        <StatCard
+          label={t('admin.totalBalance')}
+          value={formatCurrency(usageStats?.totalBalance || 0, 2)}
+          icon={<Wallet size={18} />}
+        />
+        <StatCard
+          label={t('admin.averageBalance')}
+          value={formatCurrency(usageStats?.averageBalance || 0, 2)}
+          icon={<TrendingUp size={18} />}
+        />
+        <StatCard
+          label={t('admin.totalUsage')}
+          value={`${(usageStats?.totalUsage || 0).toLocaleString()} toks`}
+          icon={<Activity size={18} />}
+        />
+        <StatCard
+          label={t('admin.totalCost')}
+          value={formatCurrency(usageStats?.totalCost || 0)}
+          icon={<DollarSign size={18} />}
+        />
       </Box>
 
       {/* 快速操作 */}

@@ -1,25 +1,21 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
-  Container,
   Box,
   TextField,
   Button,
   Typography,
   Card,
+  CardContent,
   Alert,
   CircularProgress,
   Stack,
-  AppBar,
-  Toolbar,
-  IconButton,
 } from '@mui/material';
 import axios from 'axios';
-import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from 'react-i18next';
-import { LanguageSwitcher } from '../components/LanguageSwitcher';
-import { BookOpen } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { useErrorHandler } from '../utils/errorHandler';
+import { AuthShell } from '../components/ui/AuthShell';
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -34,7 +30,6 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // 检查用户是否已登录，如果已登录则重定向
   useEffect(() => {
     if (user) {
       navigate(redirectTarget, { replace: true });
@@ -47,110 +42,78 @@ export function LoginPage() {
     setLoading(true);
 
     try {
-      const response = await axios.post('/api/auth/login', {
-        email,
-        password,
-      });
-
-      // 使用 AuthContext 的 login 方法
+      const response = await axios.post('/api/auth/login', { email, password });
       login(response.data.token, response.data.user);
-
-      // 所有用户登录后都跳转到用户仪表板
       navigate(redirectTarget);
     } catch (err: any) {
-      const errorMessage = handleError(err, false);
-      setError(errorMessage);
+      setError(handleError(err, false));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <>
-      <AppBar position="sticky" sx={{ backgroundColor: 'background.paper', borderBottom: '1px solid rgba(255, 255, 255, 0.08)' }}>
-        <Toolbar>
-          <Typography
-            variant="h6"
-            sx={{
-              fontWeight: 600,
-              color: 'primary.main',
-              cursor: 'pointer',
-              mr: 4,
-            }}
-            onClick={() => navigate('/login')}
-          >
-            Phantom Mock
+    <AuthShell subtitle={t('auth.loginSubtitle', '登录以管理 API Keys 与使用在线对话')}>
+      <Card>
+        <CardContent sx={{ p: { xs: 3, sm: 3.5 } }}>
+          <Typography variant="h6" sx={{ fontWeight: 700, mb: 2.5 }}>
+            {t('auth.login', '登录')}
           </Typography>
-          <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 1 }}>
-            <IconButton
-              size="small"
-              onClick={() => navigate('/docs')}
-              title={t('nav.docs')}
-              sx={{ mr: 1 }}
-            >
-              <BookOpen size={18} />
-            </IconButton>
-            <LanguageSwitcher />
-          </Box>
-        </Toolbar>
-      </AppBar>
-      <Container maxWidth="sm" sx={{ display: 'flex', alignItems: 'center', minHeight: 'calc(100vh - 64px)' }}>
-        <Box sx={{ width: '100%' }}>
-          <Card sx={{ p: 4 }}>
-            <Typography variant="h4" sx={{ mb: 1, fontWeight: 600, textAlign: 'center' }}>
-              {t('auth.login')}
-            </Typography>
-            <Typography variant="body2" sx={{ mb: 3, textAlign: 'center', color: 'text.secondary' }}>
-              {t('auth.signInDescription')}
-            </Typography>
 
-            {error && (
-              <Alert severity="error" sx={{ mb: 2 }}>
-                {error}
-              </Alert>
-            )}
+          {error && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {error}
+            </Alert>
+          )}
 
-            <form onSubmit={handleLogin}>
-              <Stack spacing={2}>
-                <TextField
-                  fullWidth
-                  label={t('auth.email')}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  disabled={loading}
-                  placeholder={t('auth.emailPlaceholder', '请输入邮箱地址')}
-                />
-                <TextField
-                  fullWidth
-                  label={t('auth.password')}
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  disabled={loading}
-                />
-                <Button
-                  fullWidth
-                  variant="contained"
-                  type="submit"
-                  disabled={loading}
-                  sx={{ mt: 2 }}
-                >
-                  {loading ? <CircularProgress size={24} /> : t('auth.signIn')}
-                </Button>
-              </Stack>
-            </form>
+          <form onSubmit={handleLogin}>
+            <Stack spacing={2}>
+              <TextField
+                fullWidth
+                label={t('auth.email', '邮箱')}
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                disabled={loading}
+              />
 
-            <Typography variant="body2" sx={{ mt: 3, textAlign: 'center' }}>
-              {t('auth.noAccount')}{' '}
-              <Link to="/register" style={{ color: 'inherit', textDecoration: 'none' }}>
-                <Typography component="span" sx={{ color: 'primary.main', cursor: 'pointer' }}>
-                  {t('auth.registerHere')}
-                </Typography>
+              <TextField
+                fullWidth
+                label={t('auth.password', '密码')}
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                disabled={loading}
+              />
+
+              <Button
+                fullWidth
+                variant="contained"
+                type="submit"
+                size="large"
+                disabled={loading}
+                sx={{ mt: 0.5, py: 1.25 }}
+              >
+                {loading ? <CircularProgress size={22} color="inherit" /> : t('auth.loginButton', '登录')}
+              </Button>
+            </Stack>
+          </form>
+
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 2.5 }}>
+            <Typography variant="body2" color="text.secondary">
+              {t('auth.noAccount', '还没有账号？')}{' '}
+              <Link to="/register" style={{ color: 'inherit', fontWeight: 600 }}>
+                {t('auth.registerNow', '立即注册')}
               </Link>
             </Typography>
-          </Card>
-        </Box>
-      </Container>
-    </>
+            <Link to="/models" style={{ fontSize: '0.85rem', color: 'inherit', opacity: 0.8 }}>
+              浏览模型广场
+            </Link>
+          </Stack>
+        </CardContent>
+      </Card>
+    </AuthShell>
   );
 }

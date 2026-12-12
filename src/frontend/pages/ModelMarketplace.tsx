@@ -23,6 +23,7 @@ import { Search, X, MessageSquare, BookOpen, Key, Sparkles } from 'lucide-react'
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { ModelCard } from '../components/ModelCard';
+import { SearchField } from '../components/ui/SearchField';
 import { copyToClipboard } from '../utils/clipboard';
 import type { Model } from '../../types.js';
 import { useTranslation } from 'react-i18next';
@@ -228,27 +229,37 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
         </Stack>
       </Box>
 
-      {/* 搜索和过滤 */}
-      <Box sx={{ mb: 4 }}>
-        <Stack spacing={2}>
-          {/* 搜索框 */}
-          <TextField
-            fullWidth
-            placeholder={t('models.searchPlaceholder')}
+      {/* 搜索和过滤（Modrift 胶囊搜索栏 + 快捷分类胶囊） */}
+      <Box sx={{ mb: 3.5 }}>
+        <Stack spacing={1.75}>
+          <SearchField
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Search size={20} />
-                </InputAdornment>
-              ),
-            }}
+            onChange={setSearchQuery}
+            onClear={() => setSearchQuery('')}
+            placeholder={t('models.searchPlaceholder')}
           />
 
-          {/* 筛选按钮和清除按钮 */}
-          <Stack direction="row" spacing={2} alignItems="center">
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            {[
+              { value: 'all', label: '全部模型' },
+              { value: 'text', label: '对话 / 推理' },
+              { value: 'image', label: '图像生成' },
+              { value: 'embedding', label: '向量嵌入' },
+              { value: 'rerank', label: '重排序' },
+            ].map((cat) => (
+              <Chip
+                key={cat.value}
+                label={cat.label}
+                clickable
+                onClick={() => setSelectedCategory(cat.value)}
+                color={selectedCategory === cat.value ? 'primary' : 'default'}
+                variant={selectedCategory === cat.value ? 'filled' : 'outlined'}
+                sx={{ borderRadius: 999 }}
+              />
+            ))}
+            <Box sx={{ flex: 1 }} />
             <Button
+              size="small"
               variant="outlined"
               onClick={() => setFilterDialogOpen(true)}
             >
@@ -256,8 +267,9 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
             </Button>
             {hasActiveFilters && (
               <Button
-                variant="outlined"
-                startIcon={<X size={16} />}
+                size="small"
+                variant="text"
+                startIcon={<X size={15} />}
                 onClick={handleClearFilters}
               >
                 {t('models.clearFilters')}

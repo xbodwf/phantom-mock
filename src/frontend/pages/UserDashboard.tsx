@@ -14,6 +14,9 @@ import {
   Chip,
   LinearProgress,
 } from '@mui/material';
+import { Wallet, Activity, Cpu, DollarSign } from 'lucide-react';
+import { PageHeader } from '../components/ui/PageHeader';
+import { StatCard } from '../components/ui/StatCard';
 import { useAuth } from '../contexts/AuthContext';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { NotificationCenter } from '../components/NotificationCenter';
@@ -106,15 +109,15 @@ export function UserDashboard() {
 
   return (
     <Container maxWidth="lg" sx={{ py: 1 }}>
-      {/* 头部 */}
-      <Box sx={{ mb: 4 }}>
-        <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>
-          {t('dashboard.welcome', { user: user?.username })}
-        </Typography>
-        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-          {t('dashboard.manageYourAccount')}
-        </Typography>
-      </Box>
+      <PageHeader
+        title={t('dashboard.welcome', { user: user?.username })}
+        subtitle={t('dashboard.manageYourAccount')}
+        actions={
+          <Button variant="contained" onClick={() => navigate('/chat')}>
+            开始对话
+          </Button>
+        }
+      />
 
       {error && (
         <Alert severity="error" sx={{ mb: 3 }}>
@@ -123,50 +126,27 @@ export function UserDashboard() {
       )}
 
       {/* 统计卡片 */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 3, mb: 4 }}>
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('dashboard.accountBalance')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {formatCurrency(stats?.balance || 0, 2)}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('dashboard.totalUsage')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {stats?.totalUsage || 0} tokens
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('dashboard.totalRequests')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {stats?.totalRequests || 0}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent>
-            <Typography color="textSecondary" gutterBottom>
-              {t('dashboard.totalCost')}
-            </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>
-              {formatCurrency(stats?.totalCost || 0, 2)}
-            </Typography>
-          </CardContent>
-        </Card>
+      <Box className="stagger" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2.5, mb: 3.5 }}>
+        <StatCard
+          label={t('dashboard.accountBalance')}
+          value={formatCurrency(stats?.balance || 0, 2)}
+          icon={<Wallet size={18} />}
+        />
+        <StatCard
+          label={t('dashboard.totalUsage')}
+          value={`${(stats?.totalUsage || 0).toLocaleString()} toks`}
+          icon={<Cpu size={18} />}
+        />
+        <StatCard
+          label={t('dashboard.totalRequests')}
+          value={(stats?.totalRequests || 0).toLocaleString()}
+          icon={<Activity size={18} />}
+        />
+        <StatCard
+          label={t('dashboard.totalCost')}
+          value={formatCurrency(stats?.totalCost || 0, 4)}
+          icon={<DollarSign size={18} />}
+        />
       </Box>
 
       {/* 模型用量分布 */}
