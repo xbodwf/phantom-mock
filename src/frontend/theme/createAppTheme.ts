@@ -246,6 +246,37 @@ export function createMd3Theme(resolvedMode: 'light' | 'dark', seed: string = DE
           },
         },
       },
+      MuiAppBar: {
+        defaultProps: { elevation: 0, color: 'transparent' },
+        styleOverrides: {
+          root: {
+            backgroundColor: alpha(c.surfaceContainerLow, 0.86),
+            backdropFilter: 'blur(12px)',
+            borderBottom: `1px solid ${c.outlineVariant}`,
+            borderRadius: 0,
+            color: c.onSurface,
+          },
+        },
+      },
+      MuiListItemButton: {
+        styleOverrides: {
+          root: {
+            borderRadius: shapeScale.full,
+            marginBlock: 2,
+            paddingInline: 14,
+            minHeight: 42,
+            color: c.onSurfaceVariant,
+            '&.Mui-selected': {
+              backgroundColor: c.secondaryContainer,
+              color: c.onSecondaryContainer,
+              fontWeight: weight.semibold,
+              '&:hover': {
+                backgroundColor: alpha(c.secondaryContainer, 0.9),
+              },
+            },
+          },
+        },
+      },
       MuiAlert: {
         styleOverrides: {
           root: {
