@@ -205,6 +205,159 @@ export function UserChatPage() {
     });
   }, [currentSession?.id]);
 
+  useEffect(() => {
+    if (!currentSession || !token || loading) return;
+    const lastMsg = currentSession.messages[currentSession.messages.length - 1];
+    if (!lastMsg || lastMsg.role !== 'assistant' || !lastMsg._isStreaming) return;
+    if (reconnectingSessionRef.current === currentSession.id) return;
+
+    const sessionId = currentSession.id;
+    reconnectingSessionRef.current = sessionId;
+    const controller = new AbortController();
+    setAbortController(controller);
+    setLoading(true);
+    let reconnectStartedAt = lastMsg.timestamp || Date.now();
+    streamContentRef.current = lastMsg.content || '';
+    reasoningContentRef.current = lastMsg.reasoning_content || '';
+    const toolCalls: ToolCall[] = Array.isArray(lastMsg.toolCalls) ? [...lastMsg.toolCalls] : [];
+
+    (async () => {
+      try {
+        const res = await fetch(`/api/chat/sessions/${sessionId}/stream`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+
+        if (res.status === 204 || !res.ok || !res.body) {
+          const fresh = await loadSessionFromServer(sessionId);
+          if (fresh) {
+            setSessions((prev) => prev.map((s) => (s.id === sessionId ? fresh : s)));
+          }
+          return;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        const applyLive = (final = false) => {
+          const elapsedSec = Math.max((Date.now() - reconnectStartedAt) / 1000, 0.1);
+          const outToks = estimateTokens(streamContentRef.current + reasoningContentRef.current);
+          const tokPerSec = outToks > 0 ? Number((outToks / elapsedSec).toFixed(1)) : undefined;
+          setSessions((prev) =>
+            prev.map((s) => {
+              if (s.id !== sessionId) return s;
+              const messages = [...s.messages];
+              const lastIdx = messages.length - 1;
+              if (messages[lastIdx]) {
+                messages[lastIdx] = {
+                  ...messages[lastIdx],
+                  content: streamContentRef.current,
+                  reasoning_content: reasoningContentRef.current || undefined,
+                  toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined,
+                  tokensPerSecond: tokPerSec,
+                  _isStreaming: final ? undefined : true,
+                };
+              }
+              return { ...s, messages };
+            })
+          );
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const data = line.slice(6);
+            if (data === '[DONE]') continue;
+            try {
+              const parsed = JSON.parse(data);
+              const delta = parsed.choices?.[0]?.delta;
+              if (!delta) continue;
+              if (delta.snapshot) {
+                streamContentRef.current = delta.content || '';
+                reasoningContentRef.current = delta.reasoning_content || '';
+                if (Array.isArray(delta.tool_calls_state)) {
+                  toolCalls.splice(0, toolCalls.length, ...delta.tool_calls_state);
+                }
+                if (delta.startedAt) reconnectStartedAt = delta.startedAt;
+                applyLive(false);
+                continue;
+              }
+              if (delta.reasoning_content) {
+                reasoningContentRef.current += delta.reasoning_content;
+                applyLive(false);
+              }
+              if (delta.content) {
+                streamContentRef.current += delta.content;
+                applyLive(false);
+              }
+              if (delta.tool_calls) {
+                for (const tc of delta.tool_calls) {
+                  const idx = tc.index ?? toolCalls.length;
+                  let existing = toolCalls.find((item) => item._idx === idx);
+                  if (!existing && tc.function?.name) {
+                    existing = toolCalls.find((item) => item.name === tc.function.name && !item.status);
+                  }
+                  if (existing) {
+                    if (tc.function?.arguments) existing.arguments += tc.function.arguments;
+                    if (tc.function?.name) existing.name = tc.function.name;
+                    if (tc.id) existing.id = tc.id;
+                  } else {
+                    toolCalls.push({
+                      id: tc.id || `tc_${idx}`,
+                      name: tc.function?.name || '',
+                      arguments: tc.function?.arguments || '',
+                      _idx: idx,
+                    });
+                  }
+                }
+                applyLive(false);
+              }
+              if (delta.tool_progress) {
+                const tp = delta.tool_progress;
+                const existing = toolCalls.find((item) => item.id === tp.tool_call_id);
+                if (existing) {
+                  existing.status = tp.status;
+                  if (tp.status === 'completed' && tp.result !== undefined) {
+                    existing.result = tp.result;
+                  }
+                }
+                applyLive(false);
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
+        applyLive(true);
+        const fresh = await loadSessionFromServer(sessionId);
+        if (fresh) {
+          setSessions((prev) => prev.map((s) => (s.id === sessionId ? fresh : s)));
+        }
+      } catch {
+        // ignore abort on unmount
+      } finally {
+        if (reconnectingSessionRef.current === sessionId) {
+          reconnectingSessionRef.current = null;
+        }
+        setLoading(false);
+        setAbortController(null);
+      }
+    })();
+
+    return () => {
+      controller.abort();
+      if (reconnectingSessionRef.current === sessionId) {
+        reconnectingSessionRef.current = null;
+      }
+    };
+  }, [currentSession?.id, currentSession?.messages.length, token]);
+
   // Workspace resize handlers
   const handleWorkspaceResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -460,14 +613,22 @@ export function UserChatPage() {
     }
   }, [currentSession, token, updateSession, t]);
 
+  const reconnectingSessionRef = useRef<string | null>(null);
+
   const handlePauseStream = useCallback(() => {
+    if (currentSessionId && token) {
+      fetch(`/api/chat/sessions/${currentSessionId}/stop`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
     if (abortController) {
       userCancelledRef.current = true;
       abortController.abort();
       setAbortController(null);
       setLoading(false);
     }
-  }, [abortController]);
+  }, [abortController, currentSessionId, token]);
 
   const handleAddToQueue = useCallback(() => {
     if (!input.trim() && files.length === 0) return;
@@ -665,7 +826,13 @@ export function UserChatPage() {
           const decoder = new TextDecoder();
           const toolCalls: ToolCall[] = [];
 
+          const promptBaseTokens = estimateMessagesTokens(messagesToSend);
           const updateContent = () => {
+            const elapsedSec = Math.max((Date.now() - requestStartAt) / 1000, 0.1);
+            const outputToks = estimateTokens(streamContentRef.current + reasoningContentRef.current);
+            const liveTokPerSec = outputToks > 0 ? Number((outputToks / elapsedSec).toFixed(1)) : undefined;
+            const liveCtxToks = promptBaseTokens + outputToks;
+
             setSessions((prev) =>
               prev.map((s) => {
                 if (s.id !== sessionId) return s;
@@ -676,6 +843,8 @@ export function UserChatPage() {
                   msg.content = streamContentRef.current;
                   if (toolCalls.length > 0) msg.toolCalls = [...toolCalls];
                   if (reasoningContentRef.current) msg.reasoning_content = reasoningContentRef.current;
+                  if (liveTokPerSec !== undefined) msg.tokensPerSecond = liveTokPerSec;
+                  msg.contextTokens = liveCtxToks;
                   messages[lastIndex] = msg;
                 }
                 return { ...s, messages };
@@ -1003,17 +1172,17 @@ export function UserChatPage() {
           minHeight: 0,
           width: '100%',
           overflow: 'hidden',
-          bgcolor: theme.palette.mode === 'dark' ? '#0d0f12' : theme.palette.background.default,
+          bgcolor: theme.palette.background.default,
         }}
       >
-        {/* Antigravity-style Left Session Sidebar on Desktop */}
+        {/* Material You MD3 Left Navigation Drawer on Desktop */}
         {!isMobile && (
           <Box
             sx={{
-              width: 244,
+              width: 280,
               flexShrink: 0,
-              borderRight: `1px solid ${theme.palette.mode === 'dark' ? '#20242d' : theme.palette.outlineVariant}`,
-              bgcolor: theme.palette.mode === 'dark' ? '#13161b' : theme.palette.surfaceContainerLow,
+              borderRight: `1px solid ${theme.palette.outlineVariant}`,
+              bgcolor: theme.palette.surfaceContainerLow,
               height: '100%',
             }}
           >
@@ -1047,42 +1216,55 @@ export function UserChatPage() {
             position: 'relative',
           }}
         >
-          {/* Slim Antigravity-style Breadcrumb Header */}
+          {/* MD3 Top App Bar */}
           <Box
             sx={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 1.5,
-              px: { xs: 1.5, sm: 3 },
-              py: 0.75,
-              minHeight: 40,
+              px: { xs: 2, sm: 3 },
+              minHeight: 60,
               borderBottom: `1px solid ${theme.palette.outlineVariant}`,
-              bgcolor: theme.palette.background.default,
+              bgcolor: theme.palette.surfaceContainerLow,
               flexShrink: 0,
             }}
           >
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
-              <Typography variant="body2" noWrap sx={{ fontWeight: 500, color: 'text.secondary', fontSize: '0.8rem' }}>
+            <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+              <Typography variant="subtitle1" noWrap sx={{ fontWeight: 600, color: 'text.primary', fontSize: '0.975rem' }}>
                 {currentSession?.title || t('chat.newSession', '新对话')}
               </Typography>
               {currentSession?.isPublic && (
                 <Chip
                   size="small"
-                  icon={<Globe2 size={11} />}
+                  icon={<Globe2 size={12} />}
                   label={isReadOnly ? '只读公开' : '公开'}
-                  variant="outlined"
+                  sx={{
+                    borderRadius: 999,
+                    bgcolor: theme.palette.secondaryContainer,
+                    color: theme.palette.onSecondaryContainer,
+                    border: 'none',
+                    fontWeight: 600,
+                    fontSize: '0.72rem',
+                  }}
                 />
               )}
             </Stack>
 
-            <Stack direction="row" spacing={0.5} alignItems="center">
+            <Stack direction="row" spacing={0.75} alignItems="center">
               {isMobile && (
                 <Button
                   size="small"
-                  variant="outlined"
-                  startIcon={<Plus size={14} />}
+                  variant="contained"
+                  startIcon={<Plus size={15} />}
                   onClick={handleCreateNewSession}
+                  sx={{
+                    borderRadius: 999,
+                    boxShadow: 'none',
+                    bgcolor: theme.palette.primaryContainer,
+                    color: theme.palette.onPrimaryContainer,
+                    '&:hover': { bgcolor: theme.palette.primaryContainer, boxShadow: 'none' },
+                  }}
                 >
                   {t('chat.newSession', '新对话')}
                 </Button>
@@ -1093,14 +1275,22 @@ export function UserChatPage() {
                     size="small"
                     onClick={() => setSettingsOpen(true)}
                     disabled={!currentSession || isReadOnly}
+                    sx={{
+                      borderRadius: 999,
+                      '&:hover': { bgcolor: theme.palette.surfaceContainerHigh },
+                    }}
                   >
-                    <Settings size={16} />
+                    <Settings size={18} />
                   </IconButton>
                 </span>
               </Tooltip>
               {isMobile && (
-                <IconButton size="small" onClick={() => setMobileDrawerOpen(true)}>
-                  <MessageSquare size={16} />
+                <IconButton
+                  size="small"
+                  onClick={() => setMobileDrawerOpen(true)}
+                  sx={{ borderRadius: 999, '&:hover': { bgcolor: theme.palette.surfaceContainerHigh } }}
+                >
+                  <MessageSquare size={18} />
                 </IconButton>
               )}
             </Stack>
@@ -1199,8 +1389,19 @@ export function UserChatPage() {
                       key={prompt}
                       label={prompt}
                       onClick={() => setInput(prompt)}
-                      variant="outlined"
-                      sx={{ cursor: 'pointer' }}
+                      sx={{
+                        cursor: 'pointer',
+                        borderRadius: 3,
+                        height: 36,
+                        px: 0.5,
+                        bgcolor: theme.palette.surfaceContainerLow,
+                        border: `1px solid ${theme.palette.outlineVariant}`,
+                        '&:hover': {
+                          bgcolor: theme.palette.secondaryContainer,
+                          color: theme.palette.onSecondaryContainer,
+                          borderColor: 'transparent',
+                        },
+                      }}
                     />
                   ))}
                 </Stack>
@@ -1235,16 +1436,19 @@ export function UserChatPage() {
             )}
           </Box>
 
-          {/* Jump to bottom button */}
+          {/* MD3 Tonal Mini-FAB Jump to bottom */}
           {!isUserNearBottom && currentSession && currentSession.messages.length > 0 && (
             <Box sx={{ position: 'absolute', right: 24, bottom: 168, zIndex: 5 }}>
               <IconButton
-                size="small"
                 onClick={() => scrollToBottom('smooth')}
                 sx={{
-                  bgcolor: theme.palette.surfaceContainerHigh,
-                  border: `1px solid ${theme.palette.outlineVariant}`,
+                  width: 40,
+                  height: 40,
+                  borderRadius: 3,
+                  bgcolor: theme.palette.secondaryContainer,
+                  color: theme.palette.onSecondaryContainer,
                   boxShadow: 2,
+                  '&:hover': { bgcolor: theme.palette.secondaryContainer, filter: 'brightness(0.95)' },
                 }}
               >
                 <ArrowDown size={18} />

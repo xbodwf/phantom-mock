@@ -14,6 +14,7 @@ import { getAdapter } from '../transmux/registry.js';
 import { openaiAdapter } from '../transmux/adapters/openai.js';
 import type { AdapterContext, TransmuxProtocol } from '../transmux/types.js';
 import { sendRequestToNode, isNodeConnected } from '../reverseWebSocket.js';
+import { ActiveChatRun, activeRuns } from '../chatRunManager.js';
 
 // 存储流式响应的内容（用于会话自动更新）
 const streamContentMap = new Map<string, string>();
@@ -225,6 +226,7 @@ async function streamWithBuiltinTools(
   res: any,
   requestId: string,
   sessionId?: string,
+  abortSignal?: AbortSignal,
 ): Promise<string> {
   const { default: axios } = await import('axios');
   const agentTimeoutMs = Math.max(getUpstreamTimeoutMs(), 120000);
@@ -249,6 +251,9 @@ async function streamWithBuiltinTools(
   };
 
   for (let round = 0; round < maxRounds; round++) {
+    if (abortSignal?.aborted) {
+      return allContent;
+    }
     const isStream = currentBody.stream !== false;
     const entryVariant = resolveEntryVariantFromApiType(body.apiType, isStream);
     const initialProvider = runtimeModel.providerId ? getProviderById(runtimeModel.providerId) : undefined;
@@ -304,6 +309,7 @@ async function streamWithBuiltinTools(
           headers,
           timeout: agentTimeoutMs,
           responseType: 'stream',
+          signal: abortSignal,
           validateStatus: () => true,
         });
 
@@ -392,6 +398,7 @@ async function streamWithBuiltinTools(
         const axiosResp = await axios.post(url, upstreamBody, {
           headers,
           timeout: agentTimeoutMs,
+          signal: abortSignal,
           validateStatus: () => true,
         });
 
@@ -985,96 +992,114 @@ async function handleUserChatRequest(
 
   const hasForwarding = isModelForwardingConfigured(runtimeModel);
 
-  if (hasForwarding) {
+      if (hasForwarding) {
     if (isStream) {
+      // ===== 后台持久化流：断网/刷新页面不中断，重连可恢复 =====
+      if (sessionId) {
+        const existingRun = activeRuns.get(sessionId);
+        if (existingRun && existingRun.status === 'running') {
+          existingRun.stopByUser();
+        }
+
+        const promptChars = (body.messages || [])
+          .map((m: Message) => getContentString(m.content).length)
+          .reduce((a: number, b: number) => a + b, 0);
+        const promptTokensEstimate = Math.ceil(promptChars / 3);
+
+        const run = new ActiveChatRun({
+          sessionId,
+          userId,
+          requestId,
+          model: body.model,
+          promptTokensEstimate,
+        });
+        activeRuns.set(sessionId, run);
+
+        try {
+          const session = await getChatSessionById(sessionId);
+          if (session && session.ownerId === userId) {
+            const cleanedMessages = session.messages.map((m: any) =>
+              m._isStreaming ? { ...m, _isStreaming: undefined } : m
+            );
+            const newMessages = [
+              ...cleanedMessages,
+              {
+                role: 'assistant',
+                content: '',
+                timestamp: run.startedAt,
+                model: body.model,
+                _isStreaming: true,
+              },
+            ];
+            await updateChatSession(sessionId, { messages: newMessages, updatedAt: Date.now() });
+          }
+        } catch (e) {
+          console.error('[User Chat] Failed to create AI message in DB:', e);
+        }
+
+        // 挂载当前 HTTP SSE 响应，但浏览器断开时不中止 run
+        run.addSubscriber(res, false);
+
+        const vRes = run.createVirtualResponse();
+        const useToolLoop = hasBuiltinTools(body.tools);
+
+        // 异步执行，不随单个 HTTP 连接生命周期中断
+        (async () => {
+          try {
+            if (useToolLoop) {
+              await streamWithBuiltinTools(
+                runtimeModel,
+                body,
+                vRes,
+                requestId,
+                sessionId,
+                run.abortController.signal
+              );
+              await run.finish('completed');
+            } else {
+              await transmuxForwardStream(
+                {
+                  model: runtimeModel,
+                  entryVariant: 'chat-completions',
+                  body,
+                  requestedModel: body.model,
+                  stream: true,
+                },
+                vRes
+              );
+              await run.finish('completed');
+            }
+          } catch (err: any) {
+            if (run.abortController.signal.aborted) {
+              await run.finish('aborted');
+            } else {
+              console.error('[User Chat] Background stream failed:', err?.message);
+              await run.finish('error', `请求失败: ${err?.message || 'Unknown error'}`);
+            }
+          }
+        })();
+
+        return;
+      }
+
+      // 无 sessionId 时的兜底直连流
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Accel-Buffering', 'no');
 
-      // ===== 服务器托管流：立即创建AI消息到DB =====
-      let streamingContent = '';
-      let streamingReasoning = '';
-      let streamEnded = false;
-      let lastDbFlush = 0;
-      let aiMsgCreated = false;
-
-      // 流开始前：创建AI消息（_isStreaming: true）确保刷新不丢失
-      if (sessionId) {
-        try {
-          const session = await getChatSessionById(sessionId);
-          if (session && session.ownerId === userId) {
-            const newMessages = [...session.messages, {
-              role: 'assistant',
-              content: '',
-              timestamp: Date.now(),
-              model: body.model,
-              _isStreaming: true,
-            }];
-            await updateChatSession(sessionId, { messages: newMessages, updatedAt: Date.now() });
-            aiMsgCreated = true;
-            console.log(`[User Chat] Created AI message in DB for session ${sessionId}`);
-          }
-        } catch (e) {
-          console.error('[User Chat] Failed to create AI message in DB:', e);
-        }
-      }
-
-      // 节流：每300ms刷一次DB，让刷新页面能看到进度
-      const flushToDb = async () => {
-        if (!sessionId || streamEnded) return;
-        try {
-          const s = await getChatSessionById(sessionId);
-          if (!s || s.ownerId !== userId) return;
-          const msgs = [...s.messages];
-          const idx = msgs.findIndex((m: any) => m.role === 'assistant' && m._isStreaming);
-          if (idx === -1) return;
-          msgs[idx] = {
-            ...msgs[idx],
-            content: streamingContent,
-            reasoning_content: streamingReasoning || undefined,
-          };
-          await updateChatSession(sessionId, { messages: msgs, updatedAt: Date.now() });
-        } catch (e) {
-          // ignore flush errors
-        }
-      };
-
-      // 判断是否包含内置工具 — 走流式拦截+工具执行
       const useToolLoop = hasBuiltinTools(body.tools);
-
       if (useToolLoop) {
-        console.log('[User Chat] Starting streamWithBuiltinTools');
         try {
-          const allContent = await streamWithBuiltinTools(runtimeModel, body, res, requestId, sessionId);
-          streamingContent = allContent;
+          await streamWithBuiltinTools(runtimeModel, body, res, requestId, sessionId);
         } catch (error: any) {
           console.error('[User Chat] Stream with tools failed:', error.message);
           res.write(buildStreamChunk(requestId, body.model, '系统错误: ' + error.message, false));
-        }
-        streamEnded = true;
-        if (sessionId && aiMsgCreated) {
-          try {
-            const s = await getChatSessionById(sessionId);
-            if (s && s.ownerId === userId) {
-              const msgs = [...s.messages];
-              const idx = msgs.findIndex((m: any) => m.role === 'assistant' && m._isStreaming);
-              if (idx !== -1) {
-                msgs[idx] = {
-                  ...msgs[idx],
-                  content: streamingContent,
-                  _isStreaming: false,
-                };
-                await updateChatSession(sessionId, { messages: msgs, updatedAt: Date.now() });
-              }
-            }
-          } catch {}
         }
         res.write(buildStreamChunk(requestId, body.model, '', false, true));
         res.write(buildStreamDone());
         res.end();
       } else {
-        // 无内置工具 — 直接流式转发
         try {
           await transmuxForwardStream({
             model: runtimeModel,
@@ -1082,61 +1107,9 @@ async function handleUserChatRequest(
             body,
             requestedModel: body.model,
             stream: true,
-          }, res, (info: { content: string; reasoningContent?: string | null }) => {
-            if (!streamEnded) {
-              if (info.content) streamingContent += info.content;
-              if (info.reasoningContent) streamingReasoning += info.reasoningContent || '';
-              
-              const now = Date.now();
-              if (sessionId && aiMsgCreated && now - lastDbFlush > 300) {
-                lastDbFlush = now;
-                flushToDb().catch(() => {});
-              }
-            }
-          });
-          
-          streamEnded = true;
-          if (sessionId && aiMsgCreated) {
-            try {
-              const s = await getChatSessionById(sessionId);
-              if (s && s.ownerId === userId) {
-                const msgs = [...s.messages];
-                const idx = msgs.findIndex((m: any) => m.role === 'assistant' && m._isStreaming);
-                if (idx !== -1) {
-                  msgs[idx] = {
-                    ...msgs[idx],
-                    content: streamingContent,
-                    reasoning_content: streamingReasoning || undefined,
-                    _isStreaming: false,
-                  };
-                  await updateChatSession(sessionId, { messages: msgs, updatedAt: Date.now() });
-                  console.log(`[User Chat] Forward stream finalized, session=${sessionId}, content=${streamingContent.length} chars`);
-                }
-              }
-            } catch (e) {
-              console.error('[User Chat] Failed to finalize forward stream:', e);
-            }
-          }
+          }, res);
         } catch (error: any) {
-          streamEnded = true;
           console.error('[User Chat] Stream forwarding failed:', error.message);
-          if (sessionId && aiMsgCreated) {
-            try {
-              const s = await getChatSessionById(sessionId);
-              if (s && s.ownerId === userId) {
-                const msgs = [...s.messages];
-                const idx = msgs.findIndex((m: any) => m.role === 'assistant' && m._isStreaming);
-                if (idx !== -1) {
-                  msgs[idx] = {
-                    ...msgs[idx],
-                    content: streamingContent || `请求失败: ${error.message}`,
-                    _isStreaming: false,
-                  };
-                  await updateChatSession(sessionId, { messages: msgs, updatedAt: Date.now() });
-                }
-              }
-            } catch (e) {}
-          }
           if (!res.headersSent) {
             return res.status(502).json({
               error: {
@@ -1544,6 +1517,58 @@ router.post('/sessions', async (req: AuthRequest, res: Response) => {
         type: 'server_error'
       }
     });
+  }
+});
+
+/**
+ * GET /api/chat/sessions/:id/stream - 断网/刷新重连正在进行中的后台会话流
+ */
+router.get('/sessions/:id/stream', async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.userId;
+    const sessionId = req.params.id as string;
+    if (!userId) {
+      return res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    }
+    const session = await getChatSessionById(sessionId);
+    if (!session || session.ownerId !== userId) {
+      return res.status(404).json({ error: { message: 'Chat session not found', type: 'not_found_error' } });
+    }
+    const run = activeRuns.get(sessionId);
+    if (!run) {
+      return res.status(204).end();
+    }
+    run.addSubscriber(res, true);
+  } catch (error) {
+    console.error('Error reconnecting chat stream:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: { message: 'Internal server error', type: 'server_error' } });
+    }
+  }
+});
+
+/**
+ * POST /api/chat/sessions/:id/stop - 主动中止会话中的生成任务
+ */
+router.post('/sessions/:id/stop', async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.userId;
+    const sessionId = req.params.id as string;
+    if (!userId) {
+      return res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    }
+    const session = await getChatSessionById(sessionId);
+    if (!session || session.ownerId !== userId) {
+      return res.status(404).json({ error: { message: 'Chat session not found', type: 'not_found_error' } });
+    }
+    const run = activeRuns.get(sessionId);
+    if (run && run.status === 'running') {
+      run.stopByUser();
+    }
+    return res.json({ stopped: true });
+  } catch (error) {
+    console.error('Error stopping chat run:', error);
+    res.status(500).json({ error: { message: 'Internal server error', type: 'server_error' } });
   }
 });
 

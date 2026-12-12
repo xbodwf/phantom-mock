@@ -48,40 +48,60 @@ export function ChatSidebar({
   const { t } = useTranslation();
   const theme = useTheme();
 
-  const isDark = theme.palette.mode === 'dark';
-
   return (
     <Box
       sx={{
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        bgcolor: isDark ? '#13161b' : theme.palette.surfaceContainerLow,
+        bgcolor: theme.palette.surfaceContainerLow,
       }}
     >
-      {/* Top + New Conversation */}
-      <Box sx={{ px: 1.5, pt: 1.5, pb: 1 }}>
+      {/* MD3 Extended FAB: New Conversation */}
+      <Box sx={{ px: 2, pt: 2, pb: 1.5 }}>
         <Button
           fullWidth
-          variant="text"
-          startIcon={<Plus size={16} />}
+          variant="contained"
+          startIcon={<Plus size={18} />}
           onClick={onCreateSession}
           sx={{
-            justifyContent: 'flex-start',
-            px: 1.5,
-            py: 0.75,
-            color: 'text.primary',
-            fontWeight: 500,
-            fontSize: '0.825rem',
-            '&:hover': { bgcolor: theme.palette.surfaceContainer },
+            height: 48,
+            borderRadius: 4,
+            fontWeight: 600,
+            fontSize: '0.875rem',
+            justifyContent: 'center',
+            boxShadow: 'none',
+            bgcolor: theme.palette.primaryContainer,
+            color: theme.palette.onPrimaryContainer,
+            '&:hover': {
+              bgcolor: theme.palette.primaryContainer,
+              filter: 'brightness(0.96)',
+              boxShadow: 1,
+            },
           }}
         >
-          {t('chat.newSession', 'New Conversation')}
+          {t('chat.newSession', '新对话')}
         </Button>
       </Box>
 
-      {/* Compact Antigravity-style conversation list */}
-      <List dense sx={{ flex: 1, overflowY: 'auto', py: 0.5, px: 1 }}>
+      {/* MD3 Navigation Drawer Section Label */}
+      <Typography
+        variant="overline"
+        sx={{
+          px: 2.5,
+          pt: 0.5,
+          pb: 0.5,
+          fontSize: '0.6875rem',
+          fontWeight: 600,
+          letterSpacing: '0.08em',
+          color: 'text.secondary',
+        }}
+      >
+        {t('chat.history', '对话历史')}
+      </Typography>
+
+      {/* MD3 Navigation Drawer Pill List */}
+      <List dense sx={{ flex: 1, overflowY: 'auto', py: 0.5, px: 1.5 }}>
         {sessions.length === 0 ? (
           <Typography variant="caption" color="text.disabled" sx={{ display: 'block', px: 1.5, py: 2 }}>
             {t('chat.noSessions', '暂无对话记录')}
@@ -104,13 +124,16 @@ export function ChatSidebar({
                   selected={isSelected}
                   onClick={() => onSelectSession(session.id)}
                   sx={{
-                    borderRadius: 2,
-                    px: 1.25,
-                    py: 0.65,
-                    minHeight: 34,
+                    borderRadius: 999,
+                    px: 2,
+                    py: 0.85,
+                    minHeight: 44,
+                    '&:hover': {
+                      bgcolor: isSelected ? theme.palette.secondaryContainer : theme.palette.surfaceContainer,
+                    },
                     '&.Mui-selected': {
-                      bgcolor: theme.palette.surfaceContainerHigh,
-                      color: 'text.primary',
+                      bgcolor: theme.palette.secondaryContainer,
+                      color: theme.palette.onSecondaryContainer,
                     },
                   }}
                 >
@@ -166,25 +189,27 @@ export function ChatSidebar({
         )}
       </List>
 
-      {/* Bottom Settings button */}
+      {/* Bottom MD3 Settings Item */}
       {onOpenSettings && (
-        <Box sx={{ p: 1, borderTop: `1px solid ${theme.palette.outlineVariant}` }}>
+        <Box sx={{ p: 1.5, borderTop: `1px solid ${theme.palette.outlineVariant}` }}>
           <Button
             fullWidth
             variant="text"
-            startIcon={<Settings size={15} />}
+            startIcon={<Settings size={16} />}
             onClick={onOpenSettings}
             disabled={settingsDisabled}
             sx={{
               justifyContent: 'flex-start',
-              px: 1.5,
-              py: 0.65,
+              borderRadius: 999,
+              px: 2,
+              height: 42,
               color: 'text.secondary',
-              fontSize: '0.8rem',
+              fontSize: '0.84rem',
+              fontWeight: 500,
               '&:hover': { bgcolor: theme.palette.surfaceContainer, color: 'text.primary' },
             }}
           >
-            {t('chat.settings', 'Settings')}
+            {t('chat.settings', '对话设置')}
           </Button>
         </Box>
       )}

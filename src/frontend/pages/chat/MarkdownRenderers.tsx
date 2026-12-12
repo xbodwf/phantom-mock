@@ -357,32 +357,60 @@ export const MarkdownContent = memo(function MarkdownContent({ content }: { cont
 const ReasoningBlock = memo(function ReasoningBlock({
   content,
   isStreaming,
+  startedAt,
+  durationSec,
 }: {
   content: string;
   isStreaming?: boolean;
+  startedAt?: number;
+  durationSec?: number;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const startRef = useRef<number>(startedAt || Date.now());
+  const [elapsedSec, setElapsedSec] = useState<number>(() => {
+    if (typeof durationSec === 'number' && durationSec > 0) return durationSec;
+    return startedAt ? Math.max((Date.now() - startedAt) / 1000, 0) : 0;
+  });
   const theme = useTheme();
-  const { t } = useTranslation();
 
-  const previewLine = useMemo(() => {
-    const cleaned = content.trim();
-    if (!cleaned) return '';
-    const lines = cleaned.split(/\r?\n/).filter((l) => l.trim().length > 0);
-    const lastLine = lines[lines.length - 1] || '';
-    return lastLine.length > 80 ? `…${lastLine.slice(-80)}` : lastLine;
-  }, [content]);
+  useEffect(() => {
+    if (startedAt) {
+      startRef.current = startedAt;
+    }
+  }, [startedAt]);
+
+  useEffect(() => {
+    if (!isStreaming) {
+      if (typeof durationSec === 'number' && durationSec > 0) {
+        setElapsedSec(durationSec);
+      }
+      return;
+    }
+    const tick = () => {
+      setElapsedSec(Math.max((Date.now() - startRef.current) / 1000, 0));
+    };
+    tick();
+    const timer = window.setInterval(tick, 100);
+    return () => window.clearInterval(timer);
+  }, [isStreaming, durationSec]);
+
+  useEffect(() => {
+    if (isStreaming && expanded && contentRef.current) {
+      contentRef.current.scrollTop = contentRef.current.scrollHeight;
+    }
+  }, [content, isStreaming, expanded]);
 
   if (!content.trim()) return null;
 
   return (
     <Box
       sx={{
-        mb: 1.25,
-        borderRadius: 2.5,
+        mb: 1.5,
+        borderRadius: 4,
         overflow: 'hidden',
         border: `1px solid ${theme.palette.outlineVariant}`,
-        bgcolor: theme.palette.surfaceContainerLow,
+        bgcolor: theme.palette.surfaceContainer,
       }}
     >
       <Box
@@ -391,41 +419,49 @@ const ReasoningBlock = memo(function ReasoningBlock({
           display: 'flex',
           alignItems: 'center',
           gap: 1,
-          px: 1.5,
-          py: 0.875,
+          px: 1.75,
+          py: 1,
           cursor: 'pointer',
           userSelect: 'none',
-          '&:hover': { bgcolor: theme.palette.surfaceContainer },
+          transition: 'background-color 0.15s',
+          '&:hover': { bgcolor: theme.palette.surfaceContainerHigh },
         }}
       >
-        <Brain size={14} style={{ color: theme.palette.primary.main, flexShrink: 0 }} />
-        <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.primary', flexShrink: 0 }}>
-          {isStreaming ? t('chat.reasoningStreaming', '深度思考中...') : t('chat.reasoningDone', '思考过程')}
-        </Typography>
-        {isStreaming && previewLine && !expanded && (
-          <Typography
-            variant="caption"
-            noWrap
-            sx={{ color: 'text.secondary', flex: 1, minWidth: 0, fontStyle: 'italic' }}
-          >
-            {previewLine}
+        <Brain size={15} style={{ color: theme.palette.primary.main, flexShrink: 0 }} />
+        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, flex: 1 }}>
+          <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.primary', fontSize: '0.8rem' }}>
+            思考
           </Typography>
-        )}
-        <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', color: 'text.secondary' }}>
-          {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          {(elapsedSec > 0 || isStreaming) && (
+            <Typography
+              component="span"
+              sx={{
+                fontSize: '0.7rem',
+                color: 'text.secondary',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {elapsedSec.toFixed(1)}s
+            </Typography>
+          )}
+        </Box>
+        <Box sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary' }}>
+          {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
         </Box>
       </Box>
       <Collapse in={expanded}>
         <Box
+          ref={contentRef}
           sx={{
             px: 1.75,
-            py: 1.25,
+            py: 1.15,
             borderTop: `1px solid ${theme.palette.outlineVariant}`,
+            bgcolor: theme.palette.surfaceContainerLow,
             color: 'text.secondary',
-            fontSize: '0.825rem',
-            lineHeight: 1.6,
+            fontSize: '0.8125rem',
+            lineHeight: 1.55,
             whiteSpace: 'pre-wrap',
-            maxHeight: 320,
+            maxHeight: 'calc(1.55em * 5 + 1.4rem)',
             overflowY: 'auto',
           }}
         >
@@ -675,7 +711,6 @@ export const MessageBubble = memo(function MessageBubble({
   }, [message.content, message.thinking, isUser]);
 
   if (isUser) {
-    const isDark = theme.palette.mode === 'dark';
     return (
       <Box
         sx={{
@@ -705,12 +740,11 @@ export const MessageBubble = memo(function MessageBubble({
           <Paper
             elevation={0}
             sx={{
-              px: 2,
-              py: 1,
-              borderRadius: '18px',
-              bgcolor: isDark ? '#1a1d24' : theme.palette.surfaceContainerHigh,
-              border: `1px solid ${isDark ? '#2a2f3a' : theme.palette.outlineVariant}`,
-              color: theme.palette.text.primary,
+              px: 2.25,
+              py: 1.25,
+              borderRadius: '20px 20px 6px 20px',
+              bgcolor: theme.palette.primaryContainer,
+              color: theme.palette.onPrimaryContainer,
               wordBreak: 'break-word',
             }}
           >
@@ -755,6 +789,11 @@ export const MessageBubble = memo(function MessageBubble({
   }
 
   const displayModel = message.model || fallbackModel || 'Assistant';
+  const isCurrentlyStreaming = Boolean(message._isStreaming || (isLoading && isLastMessage));
+  const hasTelemetry =
+    (message.tokensPerSecond !== undefined && message.tokensPerSecond > 0) ||
+    message.contextTokens !== undefined ||
+    message.usage?.total_tokens !== undefined;
 
   return (
     <Box
@@ -767,22 +806,33 @@ export const MessageBubble = memo(function MessageBubble({
       onMouseEnter={() => setShowActions(true)}
       onMouseLeave={() => setShowActions(false)}
     >
-      {/* AI 消息头部：模型图标 + 模型名称 */}
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.75 }}>
+      {/* MD3 Tonal Assistant Header */}
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.875, pl: 0.25 }}>
         <ModelIcon modelId={displayModel} icon={fallbackIcon} size={22} />
-        <Typography variant="subtitle2" sx={{ fontWeight: 700, fontSize: '0.84rem' }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 600, fontSize: '0.84rem', letterSpacing: '0.01em' }}>
           {displayModel}
         </Typography>
-        {(message._isStreaming || (isLoading && isLastMessage)) && (
-          <CircularProgress size={12} sx={{ ml: 0.5 }} />
+        {isCurrentlyStreaming && (
+          <CircularProgress size={12} thickness={5} sx={{ ml: 0.5 }} />
         )}
       </Stack>
 
-      <Box sx={{ flex: 1, minWidth: 0 }}>
+      {/* MD3 Assistant Tonal Surface Card */}
+      <Paper
+        elevation={0}
+        sx={{
+          p: { xs: 1.75, sm: 2.25 },
+          borderRadius: '6px 20px 20px 20px',
+          bgcolor: theme.palette.surfaceContainerLow,
+          border: `1px solid ${theme.palette.outlineVariant}`,
+          minWidth: 0,
+        }}
+      >
         {message.reasoning_content ? (
           <ReasoningBlock
             content={message.reasoning_content}
-            isStreaming={message._isStreaming || (isLoading && isLastMessage)}
+            isStreaming={isCurrentlyStreaming}
+            startedAt={message.timestamp}
           />
         ) : thinking ? (
           <ThinkingBlock content={thinking} />
@@ -790,63 +840,78 @@ export const MessageBubble = memo(function MessageBubble({
 
         {message.toolCalls && message.toolCalls.length > 0 && <ToolCallBlock toolCalls={message.toolCalls} />}
 
-        <Box sx={{ py: 0.25, wordBreak: 'break-word' }}>
+        <Box sx={{ wordBreak: 'break-word' }}>
           {output ? (
-            <Box sx={{ fontSize: '0.9rem' }}>
+            <Box sx={{ fontSize: '0.925rem' }}>
               <MarkdownContent content={output} />
             </Box>
-          ) : (isLoading || message._isStreaming) && isLastMessage ? (
-            <Typography variant="body2" color="text.secondary" sx={{ py: 0.5 }}>
-              {t('chat.thinking', '正在思考...')}
+          ) : isCurrentlyStreaming ? (
+            <Typography variant="body2" color="text.secondary" sx={{ py: 0.25 }}>
+              {t('chat.thinking', '正在生成回复...')}
             </Typography>
           ) : null}
         </Box>
 
-        {/* 操作栏 + Fork + 底部速率/上下文遥测 */}
-        {output && (
-          <Box sx={{ mt: 0.6 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, opacity: showActions ? 1 : 0.6, transition: 'opacity 0.15s' }}>
-              <Tooltip title="复制">
-                <IconButton size="small" onClick={onCopy} sx={{ p: 0.45 }}>
-                  <Copy size={13} />
-                </IconButton>
-              </Tooltip>
-              {!isReadOnly && (
-                <Tooltip title="重新生成">
-                  <IconButton size="small" onClick={onRegenerate} sx={{ p: 0.45 }}>
-                    <RotateCcw size={13} />
+        {/* MD3 Action Bar + Live Telemetry Footer */}
+        {(output || hasTelemetry) && (
+          <Box
+            sx={{
+              mt: 1.25,
+              pt: 0.875,
+              borderTop: `1px solid ${theme.palette.outlineVariant}`,
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1,
+            }}
+          >
+            {output ? (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, opacity: showActions ? 1 : 0.72, transition: 'opacity 0.15s' }}>
+                <Tooltip title="复制">
+                  <IconButton size="small" onClick={onCopy} sx={{ p: 0.55, borderRadius: 999 }}>
+                    <Copy size={14} />
                   </IconButton>
                 </Tooltip>
-              )}
-              {(isPublicSession || isReadOnly) && onFork && (
-                <Tooltip title="Fork Conversation">
-                  <IconButton size="small" onClick={onFork} sx={{ p: 0.45 }}>
-                    <GitFork size={13} />
-                  </IconButton>
-                </Tooltip>
-              )}
-              {onInfo && (
-                <Tooltip title="查看信息">
-                  <IconButton size="small" onClick={onInfo} sx={{ p: 0.45 }}>
-                    <Info size={13} />
-                  </IconButton>
-                </Tooltip>
-              )}
-              {!isReadOnly && (
-                <Tooltip title="删除">
-                  <IconButton size="small" onClick={onDelete} sx={{ p: 0.45 }}>
-                    <Trash2 size={13} />
-                  </IconButton>
-                </Tooltip>
-              )}
-            </Box>
+                {!isReadOnly && (
+                  <Tooltip title="重新生成">
+                    <IconButton size="small" onClick={onRegenerate} sx={{ p: 0.55, borderRadius: 999 }}>
+                      <RotateCcw size={14} />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                {(isPublicSession || isReadOnly) && onFork && (
+                  <Tooltip title="Fork Conversation">
+                    <IconButton size="small" onClick={onFork} sx={{ p: 0.55, borderRadius: 999 }}>
+                      <GitFork size={14} />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                {onInfo && (
+                  <Tooltip title="查看信息">
+                    <IconButton size="small" onClick={onInfo} sx={{ p: 0.55, borderRadius: 999 }}>
+                      <Info size={14} />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                {!isReadOnly && (
+                  <Tooltip title="删除">
+                    <IconButton size="small" onClick={onDelete} sx={{ p: 0.55, borderRadius: 999 }}>
+                      <Trash2 size={14} />
+                    </IconButton>
+                  </Tooltip>
+                )}
+              </Box>
+            ) : (
+              <Box />
+            )}
 
-            {(message.tokensPerSecond !== undefined || message.contextTokens !== undefined || message.usage?.total_tokens !== undefined) && (
+            {hasTelemetry && (
               <Stack
                 direction="row"
                 spacing={1.5}
                 alignItems="center"
-                sx={{ mt: 0.35, color: 'text.disabled', fontSize: '0.73rem' }}
+                sx={{ color: 'text.secondary', fontSize: '0.73rem', fontVariantNumeric: 'tabular-nums' }}
               >
                 {message.tokensPerSecond !== undefined && message.tokensPerSecond > 0 && (
                   <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.4 }}>
@@ -864,7 +929,7 @@ export const MessageBubble = memo(function MessageBubble({
             )}
           </Box>
         )}
-      </Box>
+      </Paper>
     </Box>
   );
 });
