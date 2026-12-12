@@ -108,6 +108,20 @@ function resolveTarget(model: Model, entryVariant: string, stream: boolean): { t
   };
 }
 
+function sanitizeGooglePassthroughBody(body: any): any {
+  const { model: _m, ...rest } = body || {};
+  if (Array.isArray(rest.contents)) {
+    const contents = rest.contents.filter((c: any) => Array.isArray(c?.parts) && c.parts.length > 0);
+    if (contents.length === 0) {
+      contents.push({ role: 'user', parts: [{ text: 'Hello.' }] });
+    } else if (contents[contents.length - 1]?.role === 'model') {
+      contents.push({ role: 'user', parts: [{ text: 'Continue.' }] });
+    }
+    return { ...rest, contents };
+  }
+  return rest;
+}
+
 /** 非流式转发 */
 export async function transmuxForward(opts: TransmuxForwardOptions): Promise<TransmuxForwardResult> {
   const resolved = resolveTarget(opts.model, opts.entryVariant, false);
@@ -120,7 +134,7 @@ export async function transmuxForward(opts: TransmuxForwardOptions): Promise<Tra
   if (shouldPassthrough(opts.entryVariant, target.protocol, target.variant)) {
     try {
       const forwardBody = target.protocol === 'google'
-        ? (() => { const { model: _m, ...rest } = opts.body || {}; return rest; })()
+        ? sanitizeGooglePassthroughBody(opts.body)
         : { ...opts.body, model: target.model };
       const response = await axios.post(target.url, forwardBody, {
         headers: target.headers,
@@ -261,7 +275,7 @@ export async function transmuxForwardStream(
   // 同协议直出：SSE 流直接透传（Google Gemini 请求体不允许包含 model 字段）
   if (shouldPassthrough(opts.entryVariant, target.protocol, target.variant)) {
     const forwardBody = target.protocol === 'google'
-      ? (() => { const { model: _m, ...rest } = opts.body || {}; return rest; })()
+      ? sanitizeGooglePassthroughBody(opts.body)
       : { ...opts.body, model: target.model };
     return passthroughStream(target, forwardBody, res, opts.requestedModel, onStreamData);
   }
