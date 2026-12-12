@@ -9,6 +9,27 @@ import type {
   TransmuxAdapter,
 } from '../types.js';
 
+const MAX_SIG_CACHE = 5000;
+const thoughtSignatureCache = new Map<string, string>();
+
+function cacheThoughtSignature(id: string | undefined, name: string, argsStr: string, sig: string | undefined) {
+  if (!sig) return;
+  if (thoughtSignatureCache.size >= MAX_SIG_CACHE) {
+    const firstKey = thoughtSignatureCache.keys().next().value;
+    if (firstKey !== undefined) thoughtSignatureCache.delete(firstKey);
+  }
+  if (id) thoughtSignatureCache.set(id, sig);
+  thoughtSignatureCache.set(`${name}:${argsStr}`, sig);
+}
+
+function resolveThoughtSignature(id: string | undefined, name: string, argsStr: string, explicit?: string): string {
+  if (explicit) return explicit;
+  if (id && thoughtSignatureCache.has(id)) return thoughtSignatureCache.get(id)!;
+  const fallbackKey = `${name}:${argsStr}`;
+  if (thoughtSignatureCache.has(fallbackKey)) return thoughtSignatureCache.get(fallbackKey)!;
+  return 'skip_thought_signature_validator';
+}
+
 function isPlainObject(v: unknown): v is Record<string, any> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -201,10 +222,10 @@ function toGoogleRequest(ir: IRRequest): any {
             }
           }
         } else if (p.type === 'tool-call') {
-          const fcPart: any = { functionCall: { name: p.name, args: safeJsonParse(p.arguments, {}) } };
-          if ((p as any).thought_signature) {
-            fcPart.thoughtSignature = (p as any).thought_signature;
-          }
+          const fcPart: any = {
+            functionCall: { name: p.name, args: safeJsonParse(p.arguments, {}) },
+            thoughtSignature: resolveThoughtSignature(p.id, p.name, p.arguments || '{}', (p as any).thought_signature),
+          };
           parts.push(fcPart);
         } else if (p.type === 'tool-result') {
           const resolvedName = p.name || (p.tool_call_id ? toolCallIdToName.get(p.tool_call_id) : undefined) || 'tool';
@@ -296,11 +317,20 @@ function fromGoogleResponse(body: any, ctx: AdapterContext): IRResponse {
         content += part.text;
       }
     } else if (part?.functionCall && part.functionCall.name) {
+      const callId = part.functionCall.id ?? `call_${Date.now()}_${toolCalls.length}`;
+      const argsStr = JSON.stringify(part.functionCall.args ?? {});
+      const sig =
+        typeof part.thoughtSignature === 'string' ? part.thoughtSignature
+        : typeof part.thought_signature === 'string' ? part.thought_signature
+        : typeof part.functionCall.thoughtSignature === 'string' ? part.functionCall.thoughtSignature
+        : typeof part.functionCall.thought_signature === 'string' ? part.functionCall.thought_signature
+        : undefined;
+      cacheThoughtSignature(callId, part.functionCall.name, argsStr, sig);
       toolCalls.push({
-        id: part.functionCall.id ?? `call_${Date.now()}_${toolCalls.length}`,
+        id: callId,
         name: part.functionCall.name,
-        arguments: JSON.stringify(part.functionCall.args ?? {}),
-        extra_content: typeof part.functionCall.thought_signature === 'string' ? part.functionCall.thought_signature : undefined,
+        arguments: argsStr,
+        extra_content: sig,
       });
     }
   }
@@ -346,13 +376,22 @@ function fromGoogleStreamEvent(payload: any, state: StreamState, ctx: AdapterCon
     } else if (part?.functionCall && part.functionCall.name) {
       const fc = part.functionCall;
       const callIdx = state.contentBlockIndex++;
+      const callId = fc.id ?? `call_${Date.now()}_${callIdx}`;
+      const argsStr = JSON.stringify(fc.args ?? {});
+      const sig =
+        typeof part.thoughtSignature === 'string' ? part.thoughtSignature
+        : typeof part.thought_signature === 'string' ? part.thought_signature
+        : typeof fc.thoughtSignature === 'string' ? fc.thoughtSignature
+        : typeof fc.thought_signature === 'string' ? fc.thought_signature
+        : undefined;
+      cacheThoughtSignature(callId, fc.name, argsStr, sig);
       events.push({
         type: 'tool-call',
         index: callIdx,
-        id: fc.id ?? `call_${Date.now()}_${callIdx}`,
+        id: callId,
         name: fc.name,
-        arguments: JSON.stringify(fc.args ?? {}),
-        ...(part.thoughtSignature ? { thought_signature: part.thoughtSignature } : {}),
+        arguments: argsStr,
+        ...(sig ? { thought_signature: sig } : {}),
       } as any);
     }
   }

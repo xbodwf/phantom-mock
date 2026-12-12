@@ -322,12 +322,17 @@ function serializeOpenAIStreamEvent(
     })}\n\n`;
   }
   if (evt.type === 'tool-call') {
+    const sig = (evt as any).thought_signature;
     const delta: any = { tool_calls: [{ index: evt.index }] };
     if (evt.id) delta.tool_calls[0].id = evt.id;
     delta.tool_calls[0].function = {
       ...(evt.name ? { name: evt.name } : {}),
       ...(evt.arguments !== undefined ? { arguments: evt.arguments } : {}),
+      ...(sig ? { thought_signature: sig } : {}),
     };
+    if (sig) {
+      delta.tool_calls[0].extra_content = { google: { thought_signature: sig } };
+    }
     return `data: ${JSON.stringify({
       ...chunkBase,
       choices: [{ index: 0, delta, finish_reason: null }],
@@ -850,6 +855,10 @@ export const openaiAdapter: TransmuxAdapter = {
         }
         for (const tc of m.tool_calls) {
           if (tc?.function?.name) {
+            const sig =
+              tc.function.thought_signature ||
+              tc.extra_content?.google?.thought_signature ||
+              tc.thought_signature;
             parts.push({
               type: 'tool-call',
               id: typeof tc.id === 'string' ? tc.id : undefined,
@@ -857,7 +866,7 @@ export const openaiAdapter: TransmuxAdapter = {
               arguments: typeof tc.function.arguments === 'string'
                 ? tc.function.arguments
                 : JSON.stringify(tc.function.arguments ?? '{}'),
-              ...(tc.function.thought_signature ? { thought_signature: tc.function.thought_signature } : {}),
+              ...(sig ? { thought_signature: sig } : {}),
             } as any);
           }
         }
