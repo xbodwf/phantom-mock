@@ -186,20 +186,7 @@ router.post('/', modelRateLimitMiddleware(), async (req: Request, res: Response)
  }
  }
 
- console.log('\n========================================');
- console.log('收到新的 Responses 请求 [OpenAI Responses API]');
- console.log('请求ID:', requestId);
- console.log('模型:', body.model);
- console.log('流式:', isStream);
- console.log('消息数:', messages.length);
- console.log('当前前端连接数:', getConnectedClientsCount());
- console.log('----------------------------------------');
-
- messages.forEach((msg, i) => {
- const content = getContentString(msg.content);
- console.log(` [${i +1}] ${msg.role}: ${content.substring(0,100)}${content.length >100 ? '...' : ''}`);
- });
- console.log('========================================\n');
+ console.log(`[Responses] ${requestId} model=${body.model} stream=${isStream} msgs=${messages.length}`);
 
  const chatRequest: ChatCompletionRequest = {
  model: body.model,

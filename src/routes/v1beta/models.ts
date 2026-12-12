@@ -435,21 +435,7 @@ async function handleGeminiRequest(
   // 检查是否允许人工回复
   const allowManualReply = model?.allowManualReply !== false; // 默认允许
 
-  console.log('\n========================================');
-  console.log('收到新的 generateContent 请求 [Google Gemini]');
-  console.log('请求ID:', requestId);
-  console.log('模型:', modelId);
-  console.log('流式:', isStream);
-  console.log('允许人工回复:', allowManualReply);
-  console.log('消息数:', messages.length);
-  console.log('当前前端连接数:', getConnectedClientsCount());
-  console.log('----------------------------------------');
-
-  messages.forEach((msg, i) => {
-    const content = getContentString(msg.content);
-    console.log(`  [${i + 1}] ${msg.role}: ${content.substring(0, 100)}${content.length > 100 ? '...' : ''}`);
-  });
-  console.log('========================================\n');
+  console.log(`[Gemini] ${requestId} model=${modelId} stream=${isStream} msgs=${messages.length}`);
 
   // 如果不允许人工回复，返回错误
   if (!allowManualReply) {

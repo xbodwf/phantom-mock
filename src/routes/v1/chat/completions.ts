@@ -269,20 +269,7 @@ router.post('/', async (req: Request, res: Response) => {
  const requestId = generateRequestId();
  const isStream = body.stream === true;
 
- console.log('\n========================================');
- console.log('收到新的 ChatCompletion 请求 [OpenAI]');
- console.log('请求ID:', requestId);
- console.log('模型:', body.model);
- console.log('流式:', isStream);
- console.log('消息数:', body.messages.length);
- console.log('当前前端连接数:', getConnectedClientsCount());
- console.log('----------------------------------------');
-
- body.messages.forEach((msg, i) => {
- const content = getContentString(msg.content);
- console.log(` [${i +1}] ${msg.role}: ${content.substring(0,100)}${content.length >100 ? '...' : ''}`);
- });
- console.log('========================================\n');
+ console.log(`[OpenAI] ${requestId} model=${body.model} stream=${isStream} msgs=${body.messages.length}`);
 
  await handleChatRequest(body, requestId, isStream, res, req, apiKeyObj);
 });
