@@ -4,7 +4,7 @@ import { buildResponse, buildStreamChunk, buildStreamDone, generateRequestId } f
 import { addPendingRequest, removePendingRequest, type PendingRequest } from '../requestStore.js';
 import { broadcastRequest, getConnectedClientsCount } from '../websocket.js';
 import { hasReverseClients, broadcastRequestToReverseClients } from '../reverseWebSocket.js';
-import { getModel, getUserById, updateUser, createUsageRecord, getAllModels, getNodeById, selectProviderKeyRoundRobin, getProviderById, getSettings } from '../storage.js';
+import { getModel, getUserById, updateUser, createUsageRecord, getAllModels, getNodeById, selectProviderKeyRoundRobin, getProviderById, getSettings, getUpstreamTimeoutMs } from '../storage.js';
 import { calculateCost, calculateTokens } from '../billing.js';
 import { isModelForwardingConfigured, shouldUseNodeForwarding, hideKey, resolveForwardUrl, getForwardModelName, getEffectiveApiKey, mergeHeaders } from '../forwarder.js';
 import { transmuxForward, transmuxForwardStream, transmuxImageForward } from '../transmux/connect.js';
@@ -138,12 +138,14 @@ router.post('/', async (req: AuthRequest, res: Response) => {
     req.headers['x-internal-user-id'] = userId;
     req.headers['x-internal-api-key-id'] = apiKeyId;
 
-    // 为 ChatUI 注入内置工具
-    if (!body.tools) body.tools = [];
-    const existingNames = new Set(body.tools.map((t: any) => t.function?.name));
-    for (const tool of BUILTIN_TOOLS) {
-      if (!existingNames.has(tool.function.name)) {
-        body.tools.push(tool);
+    // 为 ChatUI 注入内置工具（仅当未显式关闭时）
+    if (body.enableBuiltinTools !== false) {
+      if (!body.tools) body.tools = [];
+      const existingNames = new Set(body.tools.map((t: any) => t.function?.name));
+      for (const tool of BUILTIN_TOOLS) {
+        if (!existingNames.has(tool.function.name)) {
+          body.tools.push(tool);
+        }
       }
     }
 
@@ -200,6 +202,23 @@ function buildToolProgressChunk(
  * 3. stream 结束后执行工具，自动发起 follow-up 请求
  * 4. follow-up 的结果继续流式输出给客户端
  */
+function resolveEntryVariantFromApiType(
+  apiType?: string,
+  isStream = true
+): 'chat-completions' | 'responses' | 'messages' | 'generate-content' | 'stream-generate-content' {
+  switch (apiType) {
+    case 'openai-responses':
+      return 'responses';
+    case 'anthropic-messages':
+      return 'messages';
+    case 'gemini':
+      return isStream ? 'stream-generate-content' : 'generate-content';
+    case 'openai-chat':
+    default:
+      return 'chat-completions';
+  }
+}
+
 async function streamWithBuiltinTools(
   runtimeModel: any,
   body: any,
@@ -208,13 +227,12 @@ async function streamWithBuiltinTools(
   sessionId?: string,
 ): Promise<string> {
   const { default: axios } = await import('axios');
-  const settings = await getSettings();
-  const agentTimeoutMs = (settings.forwarderTimeout ?? 1000) * 1000;
+  const agentTimeoutMs = Math.max(getUpstreamTimeoutMs(), 120000);
 
   let allContent = '';
   let currentBody: any = { ...body, stream: true };
 
-  const maxRounds = 15;
+  const maxRounds = Math.min(Math.max(Number(body.maxRounds) || 25, 1), 30);
   let lastTextRound = 0;
   let lastToolSignature = '';
   let repeatedToolCount = 0;
@@ -232,8 +250,9 @@ async function streamWithBuiltinTools(
 
   for (let round = 0; round < maxRounds; round++) {
     const isStream = currentBody.stream !== false;
+    const entryVariant = resolveEntryVariantFromApiType(body.apiType, isStream);
     const initialProvider = runtimeModel.providerId ? getProviderById(runtimeModel.providerId) : undefined;
-    const selectedTarget = selectModelTarget(runtimeModel, 'chat-completions', isStream ? 'stream' : 'request', initialProvider?.api_type);
+    const selectedTarget = selectModelTarget(runtimeModel, entryVariant, isStream ? 'stream' : 'request', initialProvider?.api_type);
     const targetModel = applyModelTarget(runtimeModel, selectedTarget.variant as any, isStream ? 'stream' : 'request', initialProvider?.api_type);
     const effectiveProvider = targetModel.providerId ? getProviderById(targetModel.providerId) : initialProvider;
 

@@ -48,8 +48,17 @@ const ChatContext = createContext<ChatContextType | undefined>(undefined);
 const DEFAULT_SYSTEM_PROMPT = 'You are a helpful AI assistant.';
 
 export function ChatProvider({ children }: { children: ReactNode }) {
-  const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const initialSsrSession: ChatSession | null =
+    typeof window !== 'undefined' && (window as any).__INITIAL_STATE__?.session
+      ? (window as any).__INITIAL_STATE__.session
+      : null;
+
+  const [sessions, setSessions] = useState<ChatSession[]>(() =>
+    initialSsrSession ? [initialSsrSession] : []
+  );
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(() =>
+    initialSsrSession ? initialSsrSession.id : null
+  );
   const [sessionsPanelOpen, setSessionsPanelOpen] = useState(false);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const { user, token } = useAuth();

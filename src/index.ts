@@ -191,34 +191,46 @@ if (ssrEnabled) {
       return next();
     }
 
-    // 首次请求触发懒加载
-    if (!ssrReady && !ssrLoading) {
-      loadSsrModule().catch(() => {});
+    // 首次请求触发懒加载并等待就绪，确保首访与爬虫都能拿到完整 SSR 与分享卡片 Meta
+    if (!ssrReady) {
+      await loadSsrModule().catch(() => {});
     }
-
-    // SSR 尚未就绪，回退到静态文件
     if (!ssrReady) return next();
     const curRender = ssrRender;
     const curTemplate = ssrTemplate;
     const curRenderTemplate = ssrRenderTemplate;
     if (!curRender || !curTemplate || !curRenderTemplate) return next();
 
+    const escapeHtmlAttr = (str: string) =>
+      String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
     try {
-      const context: { url?: string; title?: string } = {};
+      const context: { url?: string; title?: string; description?: string } = {};
       const initialState: any = {};
 
-      // 预加载聊天会话数据
+      // 预加载公开聊天会话数据（供访客直达与分享卡片）
       const sessionMatch = req.path.match(/\/chat\/session\/([^\/]+)/);
       if (sessionMatch) {
         const sessionId = sessionMatch[1];
         try {
           const { getChatSessionById } = await import('./db/chatSessions.js');
           const session = await getChatSessionById(sessionId);
-          if (session) {
-            initialState.session = session;
-            if (session.title) {
-              context.title = `${session.title} - Phantom Mock`;
-            }
+          if (session && session.isPublic) {
+            const publicSession = {
+              ...session,
+              isReadOnly: true,
+              isOwner: false,
+            };
+            initialState.session = publicSession;
+            context.title = `${session.title || '公开对话'} - Phantom Mock`;
+            const firstMsg = (session.messages || []).find((m: any) => m.role === 'user' || m.role === 'assistant');
+            const snippet = typeof firstMsg?.content === 'string' ? firstMsg.content.replace(/\s+/g, ' ').slice(0, 140) : '';
+            const modelLabel = session.model ? `[${session.model}] ` : '';
+            context.description = `${modelLabel}${session.messages?.length || 0} 条消息${snippet ? ` · ${snippet}` : ''}`;
           }
         } catch (error) {
           console.error('[SSR] Failed to preload session:', error);
@@ -233,9 +245,22 @@ if (ssrEnabled) {
 
       let html = curRenderTemplate(curTemplate, initialState).replace('<!--app-html-->', appHtml);
       
-      if (context.title) {
-        html = html.replace(/<title>.*?<\/title>/, `<title>${context.title}</title>`);
-      }
+      const pageTitle = context.title || 'Phantom Mock';
+      const pageDesc = context.description || '统一接入 OpenAI、Anthropic 与 Google Gemini 的多协议 AI 模型中转与对话平台。';
+      const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+      const ogMeta = [
+        `<meta name="description" content="${escapeHtmlAttr(pageDesc)}" />`,
+        `<meta property="og:type" content="${sessionMatch ? 'article' : 'website'}" />`,
+        `<meta property="og:site_name" content="Phantom Mock" />`,
+        `<meta property="og:title" content="${escapeHtmlAttr(pageTitle)}" />`,
+        `<meta property="og:description" content="${escapeHtmlAttr(pageDesc)}" />`,
+        `<meta property="og:url" content="${escapeHtmlAttr(fullUrl)}" />`,
+        `<meta name="twitter:card" content="summary" />`,
+        `<meta name="twitter:title" content="${escapeHtmlAttr(pageTitle)}" />`,
+        `<meta name="twitter:description" content="${escapeHtmlAttr(pageDesc)}" />`,
+      ].join('\n    ');
+
+      html = html.replace(/<title>.*?<\/title>/, `<title>${escapeHtmlAttr(pageTitle)}</title>\n    ${ogMeta}`);
 
       res.send(html);
     } catch (error) {

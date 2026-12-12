@@ -35,6 +35,9 @@ export type ChatMessage = {
   reasoning_content?: string;
   toolCalls?: ToolCall[];
   model?: string;
+  apiType?: ApiType;
+  tokensPerSecond?: number;
+  contextTokens?: number;
   usage?: {
     prompt_tokens: number;
     completion_tokens: number;

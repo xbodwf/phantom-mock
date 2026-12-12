@@ -5,13 +5,13 @@ import {
   Button,
   Paper,
   Typography,
-  Avatar,
   Chip,
   useTheme,
   CircularProgress,
   Tooltip,
   Fade,
   Collapse,
+  Stack,
 } from '@mui/material';
 import {
   Trash2,
@@ -22,12 +22,14 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Sparkles,
   Brain,
   Wrench,
   ChevronRight,
   Info,
+  Zap,
+  Layers,
 } from 'lucide-react';
+import { ModelIcon } from '../../components/ModelIcon';
 import ReactMarkdown from 'react-markdown';
 import hljs from 'highlight.js';
 import 'highlight.js/styles/github.css';
@@ -624,6 +626,7 @@ const ImageAttachment = memo(function ImageAttachment({
 
 interface MessageBubbleProps {
   message: ChatMessage;
+  fallbackModel?: string;
   isLoading: boolean;
   isLastMessage: boolean;
   isReadOnly: boolean;
@@ -637,6 +640,7 @@ interface MessageBubbleProps {
 
 export const MessageBubble = memo(function MessageBubble({
   message,
+  fallbackModel,
   isLoading,
   isLastMessage,
   isReadOnly,
@@ -734,34 +738,31 @@ export const MessageBubble = memo(function MessageBubble({
     );
   }
 
+  const displayModel = message.model || fallbackModel || 'Assistant';
+
   return (
     <Box
       sx={{
         display: 'flex',
-        gap: 1.5,
+        flexDirection: 'column',
         mb: 2.5,
         px: { xs: 1.5, sm: 2.5 },
       }}
       onMouseEnter={() => setShowActions(true)}
       onMouseLeave={() => setShowActions(false)}
     >
-      <Avatar
-        sx={{
-          width: 32,
-          height: 32,
-          bgcolor: message._isStreaming ? theme.palette.primaryContainer : theme.palette.surfaceContainerHigh,
-          color: message._isStreaming ? theme.palette.onPrimaryContainer : theme.palette.text.primary,
-          flexShrink: 0,
-        }}
-      >
-        {message._isStreaming && !message.content ? (
-          <CircularProgress size={16} color="inherit" />
-        ) : (
-          <Sparkles size={16} />
+      {/* AI 消息头部：模型图标 + 模型名称 */}
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.75 }}>
+        <ModelIcon modelId={displayModel} size={22} />
+        <Typography variant="subtitle2" sx={{ fontWeight: 700, fontSize: '0.84rem' }}>
+          {displayModel}
+        </Typography>
+        {(message._isStreaming || (isLoading && isLastMessage)) && (
+          <CircularProgress size={12} sx={{ ml: 0.5 }} />
         )}
-      </Avatar>
+      </Stack>
 
-      <Box sx={{ flex: 1, minWidth: 0, maxWidth: { xs: '100%', sm: '86%' } }}>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
         {message.reasoning_content ? (
           <ReasoningBlock
             content={message.reasoning_content}
@@ -775,7 +776,7 @@ export const MessageBubble = memo(function MessageBubble({
 
         <Box sx={{ py: 0.25, wordBreak: 'break-word' }}>
           {output ? (
-            <Box sx={{ fontSize: '0.9375rem' }}>
+            <Box sx={{ fontSize: '0.9rem' }}>
               <MarkdownContent content={output} />
             </Box>
           ) : (isLoading || message._isStreaming) && isLastMessage ? (
@@ -785,17 +786,18 @@ export const MessageBubble = memo(function MessageBubble({
           ) : null}
         </Box>
 
+        {/* 操作栏 + 底部速率/上下文遥测 */}
         {output && (
-          <Fade in={showActions}>
-            <Box sx={{ display: 'flex', gap: 0.25, mt: 0.25 }}>
+          <Box sx={{ mt: 0.5 }}>
+            <Box sx={{ display: 'flex', gap: 0.25, opacity: showActions ? 1 : 0.65, transition: 'opacity 0.15s' }}>
               <Tooltip title="复制">
-                <IconButton size="small" onClick={onCopy} sx={{ opacity: 0.65 }}>
+                <IconButton size="small" onClick={onCopy} sx={{ p: 0.5 }}>
                   <Copy size={14} />
                 </IconButton>
               </Tooltip>
               {onInfo && (
                 <Tooltip title="查看信息">
-                  <IconButton size="small" onClick={onInfo} sx={{ opacity: 0.65 }}>
+                  <IconButton size="small" onClick={onInfo} sx={{ p: 0.5 }}>
                     <Info size={14} />
                   </IconButton>
                 </Tooltip>
@@ -804,14 +806,36 @@ export const MessageBubble = memo(function MessageBubble({
                 <IconButton
                   size="small"
                   onClick={onDelete}
-                  sx={{ opacity: isReadOnly ? 0.3 : 0.65 }}
+                  sx={{ p: 0.5, opacity: isReadOnly ? 0.3 : 1 }}
                   disabled={isReadOnly}
                 >
                   <Trash2 size={14} />
                 </IconButton>
               </Tooltip>
             </Box>
-          </Fade>
+
+            {(message.tokensPerSecond !== undefined || message.contextTokens !== undefined || message.usage?.total_tokens !== undefined) && (
+              <Stack
+                direction="row"
+                spacing={1.5}
+                alignItems="center"
+                sx={{ mt: 0.35, color: 'text.disabled', fontSize: '0.73rem' }}
+              >
+                {message.tokensPerSecond !== undefined && message.tokensPerSecond > 0 && (
+                  <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.4 }}>
+                    <Zap size={12} />
+                    <span>{message.tokensPerSecond.toFixed(1)} tok/s</span>
+                  </Box>
+                )}
+                {(message.contextTokens !== undefined || message.usage?.total_tokens !== undefined) && (
+                  <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.4 }}>
+                    <Layers size={12} />
+                    <span>{message.usage?.total_tokens ?? message.contextTokens} 上下文</span>
+                  </Box>
+                )}
+              </Stack>
+            )}
+          </Box>
         )}
       </Box>
     </Box>

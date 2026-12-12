@@ -23,7 +23,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { ModelIcon } from '../../components/ModelIcon';
-import type { UploadedFile } from './types';
+import { API_TYPES, type ApiType, type UploadedFile } from './types';
 
 interface ChatComposerProps {
   input: string;
@@ -42,6 +42,8 @@ interface ChatComposerProps {
   currentModelName: string;
   currentModelApiType?: string;
   onOpenModelMenu: (anchor: HTMLElement) => void;
+  currentApiType: ApiType;
+  onOpenApiTypeMenu: (anchor: HTMLElement) => void;
   stream: boolean;
   onToggleStream: () => void;
   thinking: boolean;
@@ -67,6 +69,8 @@ export function ChatComposer({
   currentModelName,
   currentModelApiType,
   onOpenModelMenu,
+  currentApiType,
+  onOpenApiTypeMenu,
   stream,
   onToggleStream,
   thinking,
@@ -191,7 +195,7 @@ export function ChatComposer({
                 minHeight: 28,
                 gap: 0.75,
                 color: 'text.primary',
-                maxWidth: { xs: 170, sm: 260 },
+                maxWidth: { xs: 160, sm: 240 },
                 '&:hover': { bgcolor: theme.palette.surfaceContainerHigh },
               }}
             >
@@ -201,6 +205,25 @@ export function ChatComposer({
               </Typography>
               <ChevronDown size={13} style={{ opacity: 0.6, flexShrink: 0 }} />
             </Button>
+
+            <Tooltip title="切换请求端点格式">
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={(e) => onOpenApiTypeMenu(e.currentTarget)}
+                disabled={isReadOnly}
+                sx={{
+                  px: 1,
+                  py: 0.25,
+                  minHeight: 24,
+                  fontSize: '0.72rem',
+                  color: 'text.secondary',
+                }}
+              >
+                {API_TYPES.find((a) => a.value === currentApiType)?.label || currentApiType}
+                <ChevronDown size={12} style={{ marginLeft: 4, opacity: 0.6 }} />
+              </Button>
+            </Tooltip>
           </Stack>
 
           {/* Right: Mode toggles + Circular Send/Stop */}

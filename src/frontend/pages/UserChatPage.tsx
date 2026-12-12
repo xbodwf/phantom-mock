@@ -52,12 +52,14 @@ import {
   type ChatSession,
   type ToolCall,
   type UploadedFile,
+  API_TYPES,
   DEFAULT_SYSTEM_PROMPT,
   DEFAULT_TIMEOUT,
   CHAT_DRAWER_WIDTH,
   MAX_FILE_SIZE_IMAGE,
   MAX_FILE_SIZE_TEXT,
   estimateMessagesTokens,
+  estimateTokens,
   isImageFile,
   isCodeFile,
 } from './chat/types';
@@ -99,6 +101,7 @@ export function UserChatPage() {
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [modelAnchor, setModelAnchor] = useState<null | HTMLElement>(null);
+  const [apiTypeAnchor, setApiTypeAnchor] = useState<null | HTMLElement>(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '' });
   const [messageQueue, setMessageQueue] = useState<Array<{ input: string; files: UploadedFile[] }>>([]);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
@@ -136,24 +139,45 @@ export function UserChatPage() {
   const userCancelledRef = useRef<boolean>(false);
 
   const isReadOnly = Boolean(currentSession?.isReadOnly);
+  const [sessionFetching, setSessionFetching] = useState(false);
+  const [sessionNotFound, setSessionNotFound] = useState(false);
 
   // Sync URL session id
   useEffect(() => {
-    if (sessionIdFromUrl && sessionIdFromUrl !== currentSessionId) {
-      const existing = sessions.find((s) => s.id === sessionIdFromUrl);
-      if (existing) {
-        setCurrentSessionId(sessionIdFromUrl);
-      } else {
-        loadSessionFromServer(sessionIdFromUrl).then((loaded) => {
-          if (loaded) {
-            setSessions((prev) =>
-              prev.some((s) => s.id === loaded.id) ? prev : [loaded, ...prev]
-            );
-            setCurrentSessionId(loaded.id);
-          }
-        });
-      }
+    if (!sessionIdFromUrl) {
+      setSessionNotFound(false);
+      return;
     }
+    const existing = sessions.find((s) => s.id === sessionIdFromUrl);
+    if (existing) {
+      setSessionNotFound(false);
+      if (currentSessionId !== sessionIdFromUrl) {
+        setCurrentSessionId(sessionIdFromUrl);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setSessionFetching(true);
+    setSessionNotFound(false);
+    loadSessionFromServer(sessionIdFromUrl)
+      .then((loaded) => {
+        if (cancelled) return;
+        if (loaded) {
+          setSessions((prev) =>
+            prev.some((s) => s.id === loaded.id) ? prev : [loaded, ...prev]
+          );
+          setCurrentSessionId(loaded.id);
+        } else {
+          setSessionNotFound(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSessionFetching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [sessionIdFromUrl, currentSessionId, sessions, setCurrentSessionId, loadSessionFromServer, setSessions]);
 
   // Sync sessionParams when switching session
@@ -530,12 +554,26 @@ export function UserChatPage() {
       setAbortController(controller);
       const timeoutSec = targetSession.timeout || DEFAULT_TIMEOUT;
       const timeoutId = window.setTimeout(() => controller.abort(), timeoutSec * 1000);
+      const requestStartAt = Date.now();
 
       try {
-        const historyMessages = (targetSession.messages || []).map((m) => ({
-          role: m.role,
-          content: m.content,
-        }));
+        const historyMessages = (targetSession.messages || [])
+          .filter((m) => !m._isStreaming && (m.content?.trim() || (m.toolCalls && m.toolCalls.length > 0)))
+          .map((m) => {
+            if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
+              const toolSummary = m.toolCalls
+                .map((tc) => `[Tool ${tc.name}]: ${tc.result ? tc.result.slice(0, 300) : 'executed'}`)
+                .join('\n');
+              return {
+                role: m.role,
+                content: m.content ? `${m.content}\n\n${toolSummary}` : toolSummary,
+              };
+            }
+            return {
+              role: m.role,
+              content: m.content,
+            };
+          });
 
         let currentUserContent: any = userMessage.content;
         if (filesToSend.length > 0) {
@@ -570,6 +608,7 @@ export function UserChatPage() {
 
         const body: Record<string, any> = {
           model: activeModelId,
+          apiType: targetSession.apiType || 'openai-chat',
           messages: messagesToSend,
           stream: sessionParams.stream,
           sessionId,
@@ -711,6 +750,11 @@ export function UserChatPage() {
             streamUpdateTimeoutRef.current = null;
           }
 
+          const elapsedSec = Math.max((Date.now() - requestStartAt) / 1000, 0.1);
+          const outputToks = estimateTokens(streamContentRef.current + reasoningContentRef.current);
+          const tokPerSec = Number((outputToks / elapsedSec).toFixed(1));
+          const ctxToks = estimateMessagesTokens(messagesToSend) + outputToks;
+
           const finalMessages = await new Promise<any[]>((resolve) => {
             setSessions((prev) => {
               const target = prev.find((s) => s.id === sessionId);
@@ -726,6 +770,9 @@ export function UserChatPage() {
                   content: streamContentRef.current,
                   toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
                   model: activeModelId,
+                  apiType: targetSession.apiType || 'openai-chat',
+                  tokensPerSecond: tokPerSec,
+                  contextTokens: ctxToks,
                   reasoning_content: reasoningContentRef.current || undefined,
                   _isStreaming: undefined,
                 };
@@ -748,6 +795,12 @@ export function UserChatPage() {
         } else {
           const data = await response.json();
           const assistantMessage = data.choices?.[0]?.message || {};
+          const elapsedSec = Math.max((Date.now() - requestStartAt) / 1000, 0.1);
+          const outText = assistantMessage.content || '';
+          const outputToks = data.usage?.completion_tokens ?? estimateTokens(outText);
+          const tokPerSec = Number((outputToks / elapsedSec).toFixed(1));
+          const ctxToks = data.usage?.total_tokens ?? (estimateMessagesTokens(messagesToSend) + outputToks);
+
           const nonStreamMessages = await new Promise<any[]>((resolve) => {
             setSessions((prev) => {
               const target = prev.find((s) => s.id === sessionId);
@@ -760,13 +813,16 @@ export function UserChatPage() {
               if (messages[lastIndex]) {
                 messages[lastIndex] = {
                   ...messages[lastIndex],
-                  content: assistantMessage.content || '',
+                  content: outText,
                   toolCalls: assistantMessage.tool_calls?.map((tc: any) => ({
                     id: tc.id,
                     name: tc.function?.name || '',
                     arguments: tc.function?.arguments || '',
                   })),
                   model: activeModelId,
+                  apiType: targetSession.apiType || 'openai-chat',
+                  tokensPerSecond: tokPerSec,
+                  contextTokens: ctxToks,
                   usage: data.usage,
                   reasoning_content: assistantMessage.reasoning_content,
                   _isStreaming: undefined,
@@ -1000,7 +1056,46 @@ export function UserChatPage() {
               py: 2.5,
             }}
           >
-            {!currentSession || currentSession.messages.length === 0 ? (
+            {sessionFetching ? (
+              <Box
+                sx={{
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 1.5,
+                }}
+              >
+                <Typography variant="body2" color="text.secondary">
+                  正在加载会话...
+                </Typography>
+              </Box>
+            ) : sessionNotFound ? (
+              <Box
+                sx={{
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  px: 3,
+                  textAlign: 'center',
+                  gap: 1.5,
+                }}
+              >
+                <Lock size={32} style={{ opacity: 0.4 }} />
+                <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                  会话不存在或未公开
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  该分享链接无效，或会话已被设为私密。
+                </Typography>
+                <Button variant="contained" size="small" onClick={() => navigate('/models')}>
+                  返回模型广场
+                </Button>
+              </Box>
+            ) : !currentSession || currentSession.messages.length === 0 ? (
               <Box
                 sx={{
                   height: '100%',
@@ -1050,11 +1145,12 @@ export function UserChatPage() {
                 </Stack>
               </Box>
             ) : (
-              <Box sx={{ maxWidth: 920, mx: 'auto', width: '100%' }}>
+              <Box sx={{ maxWidth: 820, mx: 'auto', width: '100%' }}>
                 {currentSession.messages.map((message, index) => (
                   <MessageBubble
                     key={`${message.timestamp}-${index}`}
                     message={message}
+                    fallbackModel={currentModelObj?.id}
                     isLoading={loading}
                     isLastMessage={index === currentSession.messages.length - 1}
                     isReadOnly={isReadOnly}
@@ -1132,6 +1228,8 @@ export function UserChatPage() {
               currentModelName={currentModelObj?.id || ''}
               currentModelApiType={currentModelObj?.api_type}
               onOpenModelMenu={(anchor) => setModelAnchor(anchor)}
+              currentApiType={currentSession?.apiType || 'openai-chat'}
+              onOpenApiTypeMenu={(anchor) => setApiTypeAnchor(anchor)}
               stream={sessionParams.stream}
               onToggleStream={() => handleUpdateParams({ ...sessionParams, stream: !sessionParams.stream })}
               thinking={sessionParams.thinking}
@@ -1230,6 +1328,31 @@ export function UserChatPage() {
                 </Typography>
               )}
             </Stack>
+          </MenuItem>
+        ))}
+      </Menu>
+
+      {/* Endpoint Format Selector Menu */}
+      <Menu
+        anchorEl={apiTypeAnchor}
+        open={Boolean(apiTypeAnchor)}
+        onClose={() => setApiTypeAnchor(null)}
+        PaperProps={{ sx: { minWidth: 220 } }}
+      >
+        {API_TYPES.map((ep) => (
+          <MenuItem
+            key={ep.value}
+            selected={ep.value === (currentSession?.apiType || 'openai-chat')}
+            onClick={() => {
+              if (currentSession) {
+                updateSession(currentSession.id, { apiType: ep.value });
+              }
+              setApiTypeAnchor(null);
+            }}
+          >
+            <Typography variant="body2" sx={{ fontWeight: 500, fontSize: '0.82rem' }}>
+              {ep.label}
+            </Typography>
           </MenuItem>
         ))}
       </Menu>
