@@ -31,6 +31,7 @@ import {
   Settings,
   ArrowLeft,
   Shield,
+  Terminal,
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { LanguageSwitcher } from './LanguageSwitcher';
@@ -58,6 +59,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     { label: '兑换码', path: '/console/redeem-codes', icon: <KeyRound size={18} /> },
     { label: '系统通知', path: '/console/notifications', icon: <Bell size={18} /> },
     { label: '备份恢复', path: '/console/backup', icon: <Database size={18} /> },
+    { label: '日志与报错', path: '/console/logs', icon: <Terminal size={18} /> },
     { label: '系统设置', path: '/console/settings', icon: <Settings size={18} /> },
   ];
 

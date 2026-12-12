@@ -181,7 +181,7 @@ function toGoogleRequest(ir: IRRequest): any {
   }
 
   const systemMessages = ir.messages.filter(m => m.role === 'system');
-  const contents = ir.messages
+  const rawContents = ir.messages
     .filter(m => m.role !== 'system')
     .map(m => {
       const role = m.role === 'assistant' ? 'model' : 'user';
@@ -214,6 +214,18 @@ function toGoogleRequest(ir: IRRequest): any {
       return { role, parts };
     })
     .filter(c => c.parts.length > 0);
+
+  // Merge consecutive turns with the same role (e.g. multiple OpenAI `role: "tool"` messages
+  // after a multi-tool assistant turn MUST be combined into a single `user` turn for Gemini/Vertex)
+  const contents: Array<{ role: string; parts: any[] }> = [];
+  for (const c of rawContents) {
+    const prev = contents[contents.length - 1];
+    if (prev && prev.role === c.role) {
+      prev.parts.push(...c.parts);
+    } else {
+      contents.push(c);
+    }
+  }
 
   const body: any = {};
   if (systemMessages.length > 0) {

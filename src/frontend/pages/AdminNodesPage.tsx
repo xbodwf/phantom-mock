@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  Container,
   Box,
   Card,
   CardContent,
@@ -33,10 +32,28 @@ import {
   Select,
   FormControl,
   InputLabel,
+  useTheme,
+  useMediaQuery,
 } from '@mui/material';
-import { Edit2, Trash2, Plus, Key, Search, RefreshCw, Copy, CheckCircle, XCircle, Wifi, WifiOff, Users } from 'lucide-react';
+import {
+  Edit2,
+  Trash2,
+  Plus,
+  Key,
+  RefreshCw,
+  Copy,
+  CheckCircle,
+  XCircle,
+  Wifi,
+  WifiOff,
+  Users,
+  Cpu,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { PageHeader } from '../components/ui/PageHeader';
+import { StatCard } from '../components/ui/StatCard';
+import { SearchField } from '../components/ui/SearchField';
 import { copyToClipboard } from '../utils/clipboard';
 import axios from 'axios';
 import type { Node, NodeGroup } from '../types';
@@ -58,17 +75,18 @@ interface NodeToken {
 
 export function AdminNodesPage() {
   const navigate = useNavigate();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const { user, token } = useAuth();
   const { t } = useTranslation();
+
   const [nodes, setNodes] = useState<Node[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-
-  // 搜索
   const [searchText, setSearchText] = useState('');
 
-  // Node 对话框
+  // Node dialog
   const [showNodeDialog, setShowNodeDialog] = useState(false);
   const [editingNode, setEditingNode] = useState<Node | null>(null);
   const [nodeForm, setNodeForm] = useState({
@@ -80,18 +98,18 @@ export function AdminNodesPage() {
     tags: '',
   });
 
-  // Token 对话框
+  // Token dialog
   const [showTokenDialog, setShowTokenDialog] = useState(false);
   const [tokenData, setTokenData] = useState<NodeToken | null>(null);
   const [rotatingToken, setRotatingToken] = useState(false);
 
-  // 状态映射
+  // Status map
   const [nodeStatuses, setNodeStatuses] = useState<Record<string, NodeStatus>>({});
 
-  // 标签页：0=节点，1=节点组
+  // Tabs: 0 = Nodes, 1 = Node Groups
   const [tab, setTab] = useState(0);
 
-  // 节点组
+  // Node Groups
   const [nodeGroups, setNodeGroups] = useState<NodeGroup[]>([]);
   const [showGroupDialog, setShowGroupDialog] = useState(false);
   const [editingGroup, setEditingGroup] = useState<NodeGroup | null>(null);
@@ -130,8 +148,6 @@ export function AdminNodesPage() {
       });
       const nodeList = response.data.nodes || [];
       setNodes(nodeList);
-      
-      // 获取每个 node 的状态
       for (const node of nodeList) {
         fetchNodeStatus(node.id);
       }
@@ -147,13 +163,12 @@ export function AdminNodesPage() {
       const response = await axios.get(`/api/admin/nodes/${nodeId}/status`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      setNodeStatuses(prev => ({ ...prev, [nodeId]: response.data }));
+      setNodeStatuses((prev) => ({ ...prev, [nodeId]: response.data }));
     } catch {
       // ignore
     }
   };
 
-  // Node 操作
   const handleCreateNode = () => {
     setEditingNode(null);
     setNodeForm({
@@ -192,24 +207,29 @@ export function AdminNodesPage() {
         name: nodeForm.name,
         description: nodeForm.description || undefined,
         enabled: nodeForm.enabled,
-        capabilities: nodeForm.capabilities ? nodeForm.capabilities.split(',').map(s => s.trim()).filter(Boolean) : undefined,
-        tags: nodeForm.tags ? nodeForm.tags.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+        capabilities: nodeForm.capabilities
+          ? nodeForm.capabilities
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined,
+        tags: nodeForm.tags
+          ? nodeForm.tags
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined,
       };
 
       if (editingNode) {
-        await axios.put(
-          `/api/admin/nodes/${editingNode.id}`,
-          payload,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
+        await axios.put(`/api/admin/nodes/${editingNode.id}`, payload, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         setSuccess(t('nodes.updateSuccess'));
       } else {
-        const response = await axios.post(
-          '/api/admin/nodes',
-          payload,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
-        // 显示新创建节点的 key
+        const response = await axios.post('/api/admin/nodes', payload, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         const newNode = response.data;
         if (newNode.key) {
           setSuccess(`${t('nodes.createSuccess')} Key: ${newNode.key}`);
@@ -238,7 +258,6 @@ export function AdminNodesPage() {
     }
   };
 
-  // Token 操作
   const handleIssueToken = async (nodeId: string, rotate: boolean = false) => {
     setRotatingToken(true);
     try {
@@ -257,7 +276,6 @@ export function AdminNodesPage() {
     }
   };
 
-  // 节点组操作
   const handleCreateGroup = () => {
     setEditingGroup(null);
     setGroupForm({
@@ -296,18 +314,14 @@ export function AdminNodesPage() {
         enabled: groupForm.enabled,
       };
       if (editingGroup) {
-        await axios.put(
-          `/api/admin/node-groups/${editingGroup.id}`,
-          payload,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
+        await axios.put(`/api/admin/node-groups/${editingGroup.id}`, payload, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         setSuccess(t('nodes.group.updateSuccess'));
       } else {
-        await axios.post(
-          '/api/admin/node-groups',
-          payload,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
+        await axios.post('/api/admin/node-groups', payload, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         setSuccess(t('nodes.group.createSuccess'));
       }
       setShowGroupDialog(false);
@@ -331,11 +345,11 @@ export function AdminNodesPage() {
   };
 
   const toggleNodeInGroup = (nodeId: string) => {
-    setGroupForm(prev => {
+    setGroupForm((prev) => {
       const has = prev.nodeIds.includes(nodeId);
       return {
         ...prev,
-        nodeIds: has ? prev.nodeIds.filter(id => id !== nodeId) : [...prev.nodeIds, nodeId],
+        nodeIds: has ? prev.nodeIds.filter((id) => id !== nodeId) : [...prev.nodeIds, nodeId],
       };
     });
   };
@@ -348,134 +362,280 @@ export function AdminNodesPage() {
     }
   };
 
-  // 过滤
-  const filteredNodes = nodes.filter(n =>
-    n.name.toLowerCase().includes(searchText.toLowerCase()) ||
-    n.id.toLowerCase().includes(searchText.toLowerCase())
+  const filteredNodes = nodes.filter(
+    (n) =>
+      n.name.toLowerCase().includes(searchText.toLowerCase()) ||
+      n.id.toLowerCase().includes(searchText.toLowerCase())
   );
+
+  const onlineNodes = nodes.filter((n) => nodeStatuses[n.id]?.connected).length;
 
   if (loading) {
     return <LoadingSpinner />;
   }
 
   return (
-    <Container maxWidth="lg" sx={{ py: 4 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4 }}>
-        <Box>
-          <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>
-            {t('nodes.title')}
-          </Typography>
-          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-            {t('nodes.description')}
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={2}>
-          <Button variant="outlined" onClick={() => navigate('/console/dashboard')}>
-            {t('admin.backToDashboard')}
+    <Box>
+      <PageHeader
+        title={t('nodes.title')}
+        subtitle={t('nodes.description')}
+        actions={
+          <Button
+            variant="contained"
+            startIcon={<Plus size={18} />}
+            onClick={tab === 0 ? handleCreateNode : handleCreateGroup}
+          >
+            {tab === 0 ? t('nodes.createButton') : t('nodes.group.createButton')}
           </Button>
-          <Button variant="contained" startIcon={<Plus size={18} />} onClick={handleCreateNode}>
-            {t('nodes.createButton')}
-          </Button>
-        </Stack>
-      </Box>
+        }
+      />
 
       {error && (
-        <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError('')}>
+        <Alert severity="error" sx={{ mb: 3, borderRadius: 3 }} onClose={() => setError('')}>
           {error}
         </Alert>
       )}
-
       {success && (
-        <Alert severity="success" sx={{ mb: 3 }} onClose={() => setSuccess('')}>
+        <Alert severity="success" sx={{ mb: 3, borderRadius: 3 }} onClose={() => setSuccess('')}>
           {success}
         </Alert>
       )}
 
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3 }}>
-        <Tab icon={<Wifi size={16} />} iconPosition="start" label={t('nodes.tab.nodes')} />
-        <Tab icon={<Users size={16} />} iconPosition="start" label={t('nodes.tab.groups')} />
-      </Tabs>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' },
+          gap: 2,
+          mb: 3,
+        }}
+      >
+        <StatCard label={t('nodes.tab.nodes')} value={nodes.length} icon={<Cpu size={20} />} />
+        <StatCard label={t('nodes.connected')} value={onlineNodes} icon={<Wifi size={20} />} />
+        <StatCard label={t('nodes.tab.groups')} value={nodeGroups.length} icon={<Users size={20} />} />
+      </Box>
 
-      {tab === 1 && (
-        <Card sx={{ mb: 3 }}>
-          <CardContent>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-              <Typography variant="h6" sx={{ fontWeight: 600 }}>
-                {t('nodes.group.title')}
-              </Typography>
-              <Button variant="contained" startIcon={<Plus size={16} />} onClick={handleCreateGroup}>
-                {t('nodes.group.createButton')}
-              </Button>
+      <Box sx={{ borderBottom: 1, borderColor: 'outlineVariant', mb: 3 }}>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
+          <Tab icon={<Wifi size={16} />} iconPosition="start" label={t('nodes.tab.nodes')} />
+          <Tab icon={<Users size={16} />} iconPosition="start" label={t('nodes.tab.groups')} />
+        </Tabs>
+      </Box>
+
+      {/* Nodes Tab */}
+      {tab === 0 && (
+        <Card
+          sx={{
+            backgroundColor: theme.palette.surfaceContainerLow,
+            borderColor: theme.palette.outlineVariant,
+          }}
+        >
+          <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+            <Box sx={{ mb: 3 }}>
+              <SearchField
+                value={searchText}
+                onChange={setSearchText}
+                placeholder={t('common.search')}
+                size="small"
+              />
             </Box>
 
-            {nodeGroups.length === 0 ? (
-              <Typography sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
-                {t('nodes.group.noGroups')}
+            {filteredNodes.length === 0 ? (
+              <Typography sx={{ textAlign: 'center', py: 5, color: 'text.secondary' }}>
+                {t('nodes.noNodes')}
               </Typography>
+            ) : isMobile ? (
+              <Stack spacing={1.5}>
+                {filteredNodes.map((node) => {
+                  const status = nodeStatuses[node.id];
+                  const isConnected = status?.connected || false;
+                  return (
+                    <Box
+                      key={node.id}
+                      sx={{
+                        p: 2,
+                        borderRadius: 3,
+                        backgroundColor: theme.palette.surfaceContainer,
+                        border: `1px solid ${theme.palette.outlineVariant}`,
+                      }}
+                    >
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                          {node.name}
+                        </Typography>
+                        <Stack direction="row" spacing={0.75}>
+                          <Chip
+                            label={node.enabled ? t('common.active') : t('common.disabled')}
+                            size="small"
+                            color={node.enabled ? 'success' : 'error'}
+                          />
+                          <Chip
+                            icon={isConnected ? <Wifi size={13} /> : <WifiOff size={13} />}
+                            label={isConnected ? t('nodes.connected') : t('nodes.disconnected')}
+                            size="small"
+                            color={isConnected ? 'success' : 'default'}
+                            variant="outlined"
+                          />
+                        </Stack>
+                      </Stack>
+
+                      <Typography variant="caption" sx={{ fontFamily: 'monospace', color: 'text.secondary', display: 'block', mb: 1 }}>
+                        ID: {node.id}
+                      </Typography>
+
+                      {(node.capabilities || []).length > 0 && (
+                        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+                          {(node.capabilities || []).map((cap) => (
+                            <Chip key={cap} label={cap} size="small" variant="outlined" />
+                          ))}
+                        </Stack>
+                      )}
+
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 1 }}>
+                        <Typography variant="caption" color="text.secondary">
+                          {node.lastSeenAt ? new Date(node.lastSeenAt).toLocaleString() : t('common.never')}
+                        </Typography>
+                        <Stack direction="row" spacing={0.5}>
+                          <IconButton size="small" onClick={() => handleIssueToken(node.id, false)} disabled={rotatingToken}>
+                            <Key size={16} />
+                          </IconButton>
+                          <IconButton size="small" onClick={() => handleIssueToken(node.id, true)} disabled={rotatingToken}>
+                            <RefreshCw size={16} />
+                          </IconButton>
+                          <IconButton size="small" onClick={() => handleEditNode(node)}>
+                            <Edit2 size={16} />
+                          </IconButton>
+                          <IconButton size="small" color="error" onClick={() => handleDeleteNode(node.id)}>
+                            <Trash2 size={16} />
+                          </IconButton>
+                        </Stack>
+                      </Stack>
+                    </Box>
+                  );
+                })}
+              </Stack>
             ) : (
               <TableContainer>
-                <Table>
+                <Table size="small">
                   <TableHead>
-                    <TableRow sx={{ backgroundColor: 'action.hover' }}>
+                    <TableRow>
                       <TableCell>{t('common.name')}</TableCell>
-                      <TableCell>{t('nodes.group.schedule')}</TableCell>
-                      <TableCell>{t('nodes.group.nodes')}</TableCell>
+                      <TableCell>{t('nodes.nodeId')}</TableCell>
+                      <TableCell>{t('nodes.nodeKey')}</TableCell>
                       <TableCell>{t('common.status')}</TableCell>
+                      <TableCell>{t('nodes.connectionStatus')}</TableCell>
+                      <TableCell>{t('nodes.capabilities')}</TableCell>
+                      <TableCell>{t('nodes.lastSeen')}</TableCell>
                       <TableCell align="right">{t('common.actions')}</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {nodeGroups.map((group) => {
-                      const onlineCount = group.nodeIds.filter(id => {
-                        const n = nodes.find(nn => nn.id === id);
-                        return n && nodeStatuses[id]?.connected;
-                      }).length;
+                    {filteredNodes.map((node) => {
+                      const status = nodeStatuses[node.id];
+                      const isConnected = status?.connected || false;
+
                       return (
-                        <TableRow key={group.id} hover>
-                          <TableCell sx={{ fontWeight: 500 }}>{group.name}</TableCell>
-                          <TableCell>
-                            <Chip
-                              label={group.schedule === 'round-robin' ? '轮换' : group.schedule === 'random' ? '随机' : '优先级'}
-                              size="small"
-                              variant="outlined"
-                            />
+                        <TableRow key={node.id} hover>
+                          <TableCell sx={{ fontWeight: 500 }}>{node.name}</TableCell>
+                          <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.825rem' }}>
+                            {node.id}
                           </TableCell>
                           <TableCell>
-                            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                              {group.nodeIds.map(nid => {
-                                const n = nodes.find(nn => nn.id === nid);
-                                const connected = !!nodeStatuses[nid]?.connected;
-                                return (
-                                  <Chip
-                                    key={nid}
-                                    label={n?.name || nid}
-                                    size="small"
-                                    color={connected ? 'success' : 'default'}
-                                    variant={connected ? 'filled' : 'outlined'}
-                                  />
-                                );
-                              })}
-                              {group.nodeIds.length === 0 && (
-                                <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                                  {t('nodes.group.noNodesInGroup')}
-                                </Typography>
+                            <Stack direction="row" spacing={0.5} alignItems="center">
+                              <Typography
+                                variant="body2"
+                                sx={{
+                                  fontFamily: 'monospace',
+                                  fontSize: '0.75rem',
+                                  maxWidth: 180,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {node.key ? node.key : '-'}
+                              </Typography>
+                              {node.key && (
+                                <IconButton
+                                  size="small"
+                                  onClick={() => {
+                                    copyToClipboard(node.key!)
+                                      .then(() => setSuccess(t('common.copied')))
+                                      .catch(() => {});
+                                  }}
+                                >
+                                  <Copy size={14} />
+                                </IconButton>
                               )}
                             </Stack>
                           </TableCell>
                           <TableCell>
                             <Chip
-                              label={group.enabled ? t('common.active') : t('common.disabled')}
+                              label={node.enabled ? t('common.active') : t('common.disabled')}
                               size="small"
-                              color={group.enabled ? 'success' : 'error'}
+                              color={node.enabled ? 'success' : 'error'}
                             />
+                          </TableCell>
+                          <TableCell>
+                            <Stack direction="row" spacing={0.75} alignItems="center">
+                              {isConnected ? (
+                                <>
+                                  <Wifi size={15} color={theme.palette.success.main} />
+                                  <Typography variant="body2" sx={{ color: 'success.main' }}>
+                                    {t('nodes.connected')}
+                                  </Typography>
+                                </>
+                              ) : (
+                                <>
+                                  <WifiOff size={15} color={theme.palette.error.main} />
+                                  <Typography variant="body2" sx={{ color: 'error.main' }}>
+                                    {t('nodes.disconnected')}
+                                  </Typography>
+                                </>
+                              )}
+                            </Stack>
+                          </TableCell>
+                          <TableCell>
+                            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                              {(node.capabilities || []).slice(0, 3).map((cap) => (
+                                <Chip key={cap} label={cap} size="small" variant="outlined" />
+                              ))}
+                              {(node.capabilities || []).length > 3 && (
+                                <Chip
+                                  label={`+${(node.capabilities || []).length - 3}`}
+                                  size="small"
+                                  variant="outlined"
+                                />
+                              )}
+                            </Stack>
+                          </TableCell>
+                          <TableCell sx={{ color: 'text.secondary', fontSize: '0.825rem' }}>
+                            {node.lastSeenAt ? new Date(node.lastSeenAt).toLocaleString() : t('common.never')}
                           </TableCell>
                           <TableCell align="right">
                             <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                              <IconButton size="small" onClick={() => handleEditGroup(group)}>
-                                <Edit2 size={18} />
+                              <Tooltip title={t('nodes.token.showToken')}>
+                                <IconButton
+                                  size="small"
+                                  onClick={() => handleIssueToken(node.id, false)}
+                                  disabled={rotatingToken}
+                                >
+                                  <Key size={16} />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip title={t('nodes.token.rotateToken')}>
+                                <IconButton
+                                  size="small"
+                                  onClick={() => handleIssueToken(node.id, true)}
+                                  disabled={rotatingToken}
+                                >
+                                  <RefreshCw size={16} />
+                                </IconButton>
+                              </Tooltip>
+                              <IconButton size="small" onClick={() => handleEditNode(node)}>
+                                <Edit2 size={16} />
                               </IconButton>
-                              <IconButton size="small" color="error" onClick={() => handleDeleteGroup(group.id)}>
-                                <Trash2 size={18} />
+                              <IconButton size="small" color="error" onClick={() => handleDeleteNode(node.id)}>
+                                <Trash2 size={16} />
                               </IconButton>
                             </Stack>
                           </TableCell>
@@ -490,162 +650,147 @@ export function AdminNodesPage() {
         </Card>
       )}
 
-      {tab === 0 && (
-      <Card>
-        <CardContent>
-          <Box sx={{ mb: 3 }}>
-            <TextField
-              fullWidth
-              placeholder={t('common.search')}
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              InputProps={{
-                startAdornment: <Search size={18} style={{ marginRight: 8 }} />,
-              }}
-              size="small"
-            />
-          </Box>
-
-          {filteredNodes.length === 0 ? (
-            <Typography sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
-              {t('nodes.noNodes')}
-            </Typography>
-          ) : (
-            <TableContainer>
-              <Table>
-                <TableHead>
-                  <TableRow sx={{ backgroundColor: 'action.hover' }}>
-                    <TableCell>{t('common.name')}</TableCell>
-                    <TableCell>{t('nodes.nodeId')}</TableCell>
-                    <TableCell>{t('nodes.nodeKey')}</TableCell>
-                    <TableCell>{t('common.status')}</TableCell>
-                    <TableCell>{t('nodes.connectionStatus')}</TableCell>
-                    <TableCell>{t('nodes.capabilities')}</TableCell>
-                    <TableCell>{t('nodes.lastSeen')}</TableCell>
-                    <TableCell align="right">{t('common.actions')}</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {filteredNodes.map((node) => {
-                    const status = nodeStatuses[node.id];
-                    const isConnected = status?.connected || false;
-                    
-                    return (
-                      <TableRow key={node.id} hover>
-                        <TableCell sx={{ fontWeight: 500 }}>{node.name}</TableCell>
-                        <TableCell sx={{ fontFamily: 'monospace' }}>{node.id}</TableCell>
+      {/* Node Groups Tab */}
+      {tab === 1 && (
+        <Card
+          sx={{
+            backgroundColor: theme.palette.surfaceContainerLow,
+            borderColor: theme.palette.outlineVariant,
+          }}
+        >
+          <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+            {nodeGroups.length === 0 ? (
+              <Typography sx={{ textAlign: 'center', py: 5, color: 'text.secondary' }}>
+                {t('nodes.group.noGroups')}
+              </Typography>
+            ) : isMobile ? (
+              <Stack spacing={1.5}>
+                {nodeGroups.map((group) => (
+                  <Box
+                    key={group.id}
+                    sx={{
+                      p: 2,
+                      borderRadius: 3,
+                      backgroundColor: theme.palette.surfaceContainer,
+                      border: `1px solid ${theme.palette.outlineVariant}`,
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                        {group.name}
+                      </Typography>
+                      <Chip
+                        label={group.enabled ? t('common.active') : t('common.disabled')}
+                        size="small"
+                        color={group.enabled ? 'success' : 'error'}
+                      />
+                    </Stack>
+                    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+                      <Chip
+                        label={group.schedule}
+                        size="small"
+                        variant="outlined"
+                      />
+                      {group.nodeIds.map((nid) => {
+                        const n = nodes.find((nn) => nn.id === nid);
+                        const connected = !!nodeStatuses[nid]?.connected;
+                        return (
+                          <Chip
+                            key={nid}
+                            label={n?.name || nid}
+                            size="small"
+                            color={connected ? 'success' : 'default'}
+                            variant={connected ? 'filled' : 'outlined'}
+                          />
+                        );
+                      })}
+                    </Stack>
+                    <Stack direction="row" justifyContent="flex-end" spacing={0.5}>
+                      <IconButton size="small" onClick={() => handleEditGroup(group)}>
+                        <Edit2 size={16} />
+                      </IconButton>
+                      <IconButton size="small" color="error" onClick={() => handleDeleteGroup(group.id)}>
+                        <Trash2 size={16} />
+                      </IconButton>
+                    </Stack>
+                  </Box>
+                ))}
+              </Stack>
+            ) : (
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>{t('common.name')}</TableCell>
+                      <TableCell>{t('nodes.group.schedule')}</TableCell>
+                      <TableCell>{t('nodes.group.nodes')}</TableCell>
+                      <TableCell>{t('common.status')}</TableCell>
+                      <TableCell align="right">{t('common.actions')}</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {nodeGroups.map((group) => (
+                      <TableRow key={group.id} hover>
+                        <TableCell sx={{ fontWeight: 500 }}>{group.name}</TableCell>
                         <TableCell>
-                          <Stack direction="row" spacing={0.5} alignItems="center">
-                            <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.75rem', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {node.key ? node.key : '-'}
-                            </Typography>
-                            {node.key && (
-                              <IconButton size="small" onClick={() => {
-                                copyToClipboard(node.key!)
-                                  .then(() => setSuccess(t('common.copied')))
-                                  .catch(() => {});
-                              }}>
-                                <Copy size={14} />
-                              </IconButton>
+                          <Chip label={group.schedule} size="small" variant="outlined" />
+                        </TableCell>
+                        <TableCell>
+                          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                            {group.nodeIds.map((nid) => {
+                              const n = nodes.find((nn) => nn.id === nid);
+                              const connected = !!nodeStatuses[nid]?.connected;
+                              return (
+                                <Chip
+                                  key={nid}
+                                  label={n?.name || nid}
+                                  size="small"
+                                  color={connected ? 'success' : 'default'}
+                                  variant={connected ? 'filled' : 'outlined'}
+                                />
+                              );
+                            })}
+                            {group.nodeIds.length === 0 && (
+                              <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                                {t('nodes.group.noNodesInGroup')}
+                              </Typography>
                             )}
                           </Stack>
                         </TableCell>
                         <TableCell>
                           <Chip
-                            label={node.enabled ? t('common.active') : t('common.disabled')}
+                            label={group.enabled ? t('common.active') : t('common.disabled')}
                             size="small"
-                            color={node.enabled ? 'success' : 'error'}
+                            color={group.enabled ? 'success' : 'error'}
                           />
-                        </TableCell>
-                        <TableCell>
-                          <Stack direction="row" spacing={1} alignItems="center">
-                            {isConnected ? (
-                              <>
-                                <Wifi size={16} color="#4caf50" />
-                                <Typography variant="body2" sx={{ color: 'success.main' }}>
-                                  {t('nodes.connected')}
-                                </Typography>
-                              </>
-                            ) : (
-                              <>
-                                <WifiOff size={16} color="#f44336" />
-                                <Typography variant="body2" sx={{ color: 'error.main' }}>
-                                  {t('nodes.disconnected')}
-                                </Typography>
-                              </>
-                            )}
-                          </Stack>
-                        </TableCell>
-                        <TableCell>
-                          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                            {(node.capabilities || []).slice(0, 3).map((cap) => (
-                              <Chip key={cap} label={cap} size="small" variant="outlined" />
-                            ))}
-                            {(node.capabilities || []).length > 3 && (
-                              <Chip
-                                label={`+${(node.capabilities || []).length - 3}`}
-                                size="small"
-                                variant="outlined"
-                              />
-                            )}
-                          </Stack>
-                        </TableCell>
-                        <TableCell>
-                          {node.lastSeenAt
-                            ? new Date(node.lastSeenAt).toLocaleString()
-                            : t('common.never')}
                         </TableCell>
                         <TableCell align="right">
                           <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                            <Tooltip title={t('nodes.token.showToken')}>
-                              <IconButton
-                                size="small"
-                                onClick={() => handleIssueToken(node.id, false)}
-                              >
-                                <Key size={18} />
-                              </IconButton>
-                            </Tooltip>
-                            <Tooltip title={t('nodes.token.rotateToken')}>
-                              <IconButton
-                                size="small"
-                                onClick={() => handleIssueToken(node.id, true)}
-                              >
-                                <RefreshCw size={18} />
-                              </IconButton>
-                            </Tooltip>
-                            <IconButton
-                              size="small"
-                              onClick={() => handleEditNode(node)}
-                            >
-                              <Edit2 size={18} />
+                            <IconButton size="small" onClick={() => handleEditGroup(group)}>
+                              <Edit2 size={16} />
                             </IconButton>
-                            <IconButton
-                              size="small"
-                              color="error"
-                              onClick={() => handleDeleteNode(node.id)}
-                            >
-                              <Trash2 size={18} />
+                            <IconButton size="small" color="error" onClick={() => handleDeleteGroup(group.id)}>
+                              <Trash2 size={16} />
                             </IconButton>
                           </Stack>
                         </TableCell>
                       </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
           </CardContent>
-      </Card>
+        </Card>
       )}
 
-      {/* Node 对话框 */}
+      {/* Node Dialog */}
       <Dialog open={showNodeDialog} onClose={() => setShowNodeDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
+        <DialogTitle sx={{ fontWeight: 600 }}>
           {editingNode ? t('nodes.editTitle') : t('nodes.createTitle')}
         </DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 2 }}>
+          <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField
               fullWidth
               label={t('nodes.form.id')}
@@ -695,7 +840,7 @@ export function AdminNodesPage() {
             />
           </Stack>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
           <Button onClick={() => setShowNodeDialog(false)}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={handleSaveNode}>
             {t('common.save')}
@@ -703,28 +848,18 @@ export function AdminNodesPage() {
         </DialogActions>
       </Dialog>
 
-      {/* Token 对话框 */}
+      {/* Token Dialog */}
       <Dialog open={showTokenDialog} onClose={() => setShowTokenDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>{t('nodes.token.title')}</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 600 }}>{t('nodes.token.title')}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 2 }}>
+          <Stack spacing={2} sx={{ mt: 1 }}>
             {tokenData && (
               <>
-                <Alert severity="warning">
+                <Alert severity="warning" sx={{ borderRadius: 2 }}>
                   {t('nodes.token.warning')}
                 </Alert>
-                <TextField
-                  fullWidth
-                  label={t('nodes.token.nodeId')}
-                  value={tokenData.nodeId}
-                  disabled
-                />
-                <TextField
-                  fullWidth
-                  label={t('nodes.token.version')}
-                  value={tokenData.tokenVersion}
-                  disabled
-                />
+                <TextField fullWidth label={t('nodes.token.nodeId')} value={tokenData.nodeId} disabled />
+                <TextField fullWidth label={t('nodes.token.version')} value={tokenData.tokenVersion} disabled />
                 <TextField
                   fullWidth
                   label={t('nodes.token.token')}
@@ -746,7 +881,7 @@ export function AdminNodesPage() {
             )}
           </Stack>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
           <Button variant="contained" onClick={copyToken}>
             {t('common.copy')}
           </Button>
@@ -754,13 +889,13 @@ export function AdminNodesPage() {
         </DialogActions>
       </Dialog>
 
-      {/* 节点组对话框 */}
+      {/* Node Group Dialog */}
       <Dialog open={showGroupDialog} onClose={() => setShowGroupDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
+        <DialogTitle sx={{ fontWeight: 600 }}>
           {editingGroup ? t('nodes.group.editTitle') : t('nodes.group.createTitle')}
         </DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 2 }}>
+          <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField
               fullWidth
               label={t('common.name')}
@@ -795,7 +930,7 @@ export function AdminNodesPage() {
                 {t('nodes.group.noNodesAvailable')}
               </Typography>
             ) : (
-              nodes.map(node => {
+              nodes.map((node) => {
                 const selected = groupForm.nodeIds.includes(node.id);
                 const connected = !!nodeStatuses[node.id]?.connected;
                 return (
@@ -807,23 +942,29 @@ export function AdminNodesPage() {
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       p: 1.5,
-                      borderRadius: 2,
-                      border: '1px solid',
-                      borderColor: selected ? 'primary.main' : 'divider',
+                      borderRadius: 2.5,
+                      border: `1px solid ${selected ? theme.palette.primary.main : theme.palette.outlineVariant}`,
                       cursor: 'pointer',
-                      backgroundColor: selected ? 'action.selected' : 'transparent',
-                      '&:hover': { backgroundColor: 'action.hover' },
+                      backgroundColor: selected ? `${theme.palette.primary.main}14` : 'transparent',
+                      '&:hover': { backgroundColor: theme.palette.surfaceContainerHigh },
                     }}
                   >
                     <Box>
                       <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                        {node.name} <span style={{ fontFamily: 'monospace', fontSize: '0.7rem', color: '#888' }}>{node.id}</span>
+                        {node.name}{' '}
+                        <Box component="span" sx={{ fontFamily: 'monospace', fontSize: '0.72rem', color: 'text.secondary' }}>
+                          {node.id}
+                        </Box>
                       </Typography>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>
                         {connected ? t('nodes.connected') : t('nodes.disconnected')}
                       </Typography>
                     </Box>
-                    {selected ? <CheckCircle size={18} color="#4caf50" /> : <XCircle size={18} color="#bbb" />}
+                    {selected ? (
+                      <CheckCircle size={18} color={theme.palette.success.main} />
+                    ) : (
+                      <XCircle size={18} color={theme.palette.text.disabled} />
+                    )}
                   </Box>
                 );
               })
@@ -839,13 +980,13 @@ export function AdminNodesPage() {
             />
           </Stack>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
           <Button onClick={() => setShowGroupDialog(false)}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={handleSaveGroup}>
             {t('common.save')}
           </Button>
         </DialogActions>
       </Dialog>
-    </Container>
+    </Box>
   );
 }

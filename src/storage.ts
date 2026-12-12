@@ -50,6 +50,8 @@ export interface SystemSettings {
     brandName?: string;
   };
   forwarderTimeout?: number;
+  upstreamTimeoutMs?: number;
+  supportEmail?: string;
 }
 
 export interface Config {
@@ -69,6 +71,7 @@ const defaultConfig: Config = {
     smoothOutput: false,
     smoothSpeed: 20,
     forwarderTimeout: 1000,
+    upstreamTimeoutMs: 180000,
   },
 };
 
@@ -146,6 +149,19 @@ export async function updateSettings(settings: Partial<SystemSettings>): Promise
   const cfg = await loadConfig();
   cfg.settings = { ...cfg.settings, ...settings };
   await saveConfig(cfg);
+}
+
+/** 同步获取上游请求最大响应超时时间 (ms)，默认 180000ms (180s) */
+export function getUpstreamTimeoutMs(): number {
+  const configured = config?.settings?.upstreamTimeoutMs;
+  if (typeof configured === 'number' && Number.isFinite(configured) && configured >= 5000) {
+    return configured;
+  }
+  const envVal = Number(process.env.UPSTREAM_TIMEOUT_MS);
+  if (Number.isFinite(envVal) && envVal >= 5000) {
+    return envVal;
+  }
+  return 180000;
 }
 
 // ==================== 模型管理 ====================
@@ -1056,8 +1072,10 @@ export function getPublicWorkflows(): Workflow[] {
 
 // ==================== 缓存重载（导入备份后使用）====================
 
-export async function reloadAllCaches(): Promise<void> {
-  console.log('[Storage] Reloading all caches from database...');
+export async function reloadAllCaches(quiet = true): Promise<void> {
+  if (!quiet) {
+    console.log('[Storage] Reloading all caches from database...');
+  }
   await loadModels();
   await loadApiKeys();
   await loadUsers();
@@ -1070,5 +1088,7 @@ export async function reloadAllCaches(): Promise<void> {
   await loadProviders();
   await loadNodes();
   await loadNodeGroups();
-  console.log('[Storage] All caches reloaded successfully');
+  if (!quiet) {
+    console.log('[Storage] All caches reloaded successfully');
+  }
 }

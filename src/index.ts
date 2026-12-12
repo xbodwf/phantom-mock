@@ -1,5 +1,27 @@
 // 加载环境变量（必须在所有导入之前）
 import 'dotenv/config';
+import { installConsoleCapture, recordErrorEvent } from './logging/logStore.js';
+
+installConsoleCapture();
+
+process.on('unhandledRejection', (reason: any) => {
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  recordErrorEvent({
+    source: 'unhandledRejection',
+    message: err.message,
+    stack: err.stack,
+  });
+  console.error('[UnhandledRejection]', err);
+});
+
+process.on('uncaughtException', (err: Error) => {
+  recordErrorEvent({
+    source: 'uncaughtException',
+    message: err.message,
+    stack: err.stack,
+  });
+  console.error('[UncaughtException]', err);
+});
 
 import express, { Request, Response, Application, NextFunction } from 'express';
 import type { Message } from './types.js';

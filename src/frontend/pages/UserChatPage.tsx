@@ -1,17 +1,9 @@
-import { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   Box,
   Drawer,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemText,
   IconButton,
-  TextField,
-  Button,
-  Paper,
   Typography,
-  Avatar,
   Chip,
   Menu,
   MenuItem,
@@ -19,1338 +11,115 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  Select,
-  FormControl,
-  InputLabel,
+  TextField,
+  Button,
   useTheme,
   useMediaQuery,
   Alert,
-  Switch,
-  FormControlLabel,
-  CircularProgress,
-  Tooltip,
   Snackbar,
-  Fade,
-  Collapse,
-  Divider,
-  Popover,
-  Slider,
-  Fab,
   GlobalStyles,
+  Tooltip,
+  Stack,
+  Divider,
 } from '@mui/material';
 import {
-  Send,
   Plus,
-  MoreVertical,
   Settings,
   Trash2,
   Edit3,
-  Menu as MenuIcon,
   MessageSquare,
-  Paperclip,
-  X,
-  Copy,
-  RotateCcw,
-  Check,
-  ChevronDown,
-  ChevronUp,
   Sparkles,
-  Brain,
-  Wrench,
-  Clock,
-  Zap,
-  ChevronRight,
-  Globe,
   Globe2,
   Lock,
-  Info,
-  PanelRightClose,
   PanelRight,
+  PanelRightClose,
+  ArrowDown,
 } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import hljs from 'highlight.js';
-import 'highlight.js/styles/github.css';
-import 'highlight.js/styles/github-dark.css';
-import remarkGfm from 'remark-gfm';
 import { useAuth } from '../contexts/AuthContext';
 import { useServer } from '../contexts/ServerContext';
-import { useSidebar } from '../contexts/SidebarContext';
 import { useChat } from '../contexts/ChatContext';
 import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate } from 'react-router-dom';
 import { copyToClipboard } from '../utils/clipboard';
 import { WorkspacePanel } from '../components/WorkspacePanel';
-
-// ==================== 类型定义 ====================
-
-type ChatMessage = {
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  timestamp: number;
-  files?: Array<{
-    id: string;
-    name: string;
-    type: string;
-    size: number;
-    dataUrl?: string;
-    attachmentId?: string;
-  }>;
-  thinking?: string;
-  reasoning_content?: string; // API级推理内容（如 DeepSeek-R1 的 reasoning_content）
-  toolCalls?: ToolCall[];
-  model?: string;
-  usage?: {
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-  };
-  _isStreaming?: boolean;
-  replyTo?: {
-    messageId: string;
-    content: string;
-    role: 'user' | 'assistant';
-  };
-};
-
-type ToolCall = {
-  id: string;
-  name: string;
-  arguments: string;
-  result?: string;
-  status?: 'executing' | 'completed';
-  _idx?: number;
-};
-
-type UploadedFile = {
-  id: string;
-  name: string;
-  type: string;
-  size: number;
-  dataUrl?: string;
-  textContent?: string;
-  attachmentId?: string; // 服务器附件ID
-  loading?: boolean; // 加载状态
-  progress?: number; // 上传进度 0-100
-};
-
-type ApiType = 'openai-chat' | 'openai-responses' | 'anthropic-messages' | 'gemini';
-
-type ChatSession = {
-  id: string;
-  title: string;
-  model: string;
-  systemPrompt: string;
-  apiType: ApiType;
-  stream: boolean;
-  timeout: number;
-  messages: ChatMessage[];
-  createdAt: number;
-  updatedAt: number;
-  isPublic?: boolean;
-  ownerId?: string;
-  thinking?: boolean;
-  reasoningEffort?: 'low' | 'medium' | 'high' | 'max';
-  thinkingBudgetTokens?: number;
-  isOwner?: boolean;
-  isReadOnly?: boolean;
-};
-
-// ==================== 工具函数 ====================
-
-function formatContextLength(length: number): string {
-  if (length >= 1000000) {
-    return `${(length / 1000000).toFixed(1)}M`;
-  } else if (length >= 1000) {
-    return `${(length / 1000).toFixed(0)}K`;
-  }
-  return length.toString();
-}
-
-// 粗略估算消息的token数（中文约1.5字/token，英文约4字/token）
-function estimateTokens(text: string): number {
-  if (typeof text !== 'string') return 0;
-  const cjkChars = (text.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g) || []).length;
-  const asciiChars = text.length - cjkChars;
-  return Math.ceil(cjkChars * 1.5 + asciiChars / 4);
-}
-
-// 估算会话的总token数
-function estimateMessagesTokens(messages: any[]): number {
-  let total = 0;
-  for (const msg of messages) {
-    if (typeof msg.content === 'string') {
-      total += estimateTokens(msg.content);
-    } else if (Array.isArray(msg.content)) {
-      for (const part of msg.content) {
-        if (part.text) total += estimateTokens(part.text);
-      }
-    }
-    if (msg.reasoning_content) {
-      total += estimateTokens(msg.reasoning_content);
-    }
-    total += 4; // 每条消息的开销
-  }
-  return total;
-}
-
-// 获取上下文使用比例 (0-1)
-function getContextUsageRatio(messages: any[], contextLength: number | undefined): number {
-  if (!contextLength || contextLength <= 0) return 0;
-  const tokens = estimateMessagesTokens(messages);
-  return Math.min(tokens / contextLength, 1);
-}
-
-// ==================== 上下文预警组件 ====================
-
-interface ContextWarningProps {
-  messages: any[];
-  contextLength?: number;
-  onCompress: () => void;
-  compressing: boolean;
-}
-
-const ContextWarningBar = memo(function ContextWarningBar({
-  messages,
-  contextLength,
-  onCompress,
-  compressing,
-}: ContextWarningProps) {
-  const { t = (key: string, defaultValue?: string) => defaultValue || key } = useTranslation();
-  const theme = useTheme();
-
-  if (!contextLength || contextLength <= 0 || messages.length < 4) return null;
-
-  const ratio = getContextUsageRatio(messages, contextLength);
-  const tokens = estimateMessagesTokens(messages);
-
-  if (ratio < 0.5) return null;
-
-  const severity = ratio >= 0.9 ? 'critical' : ratio >= 0.75 ? 'warning' : 'info';
-
-  const colors = {
-    info: { bg: 'rgba(59,130,246,0.1)', border: 'rgba(59,130,246,0.3)', text: '#3b82f6', bar: '#3b82f6' },
-    warning: { bg: 'rgba(245,158,11,0.1)', border: 'rgba(245,158,11,0.3)', text: '#f59e0b', bar: '#f59e0b' },
-    critical: { bg: 'rgba(239,68,68,0.1)', border: 'rgba(239,68,68,0.3)', text: '#ef4444', bar: '#ef4444' },
-  };
-
-  const c = colors[severity];
-
-  return (
-    <Fade in>
-      <Box
-        sx={{
-          mx: 2,
-          mb: 1.5,
-          p: 1.5,
-          borderRadius: '12px',
-          bgcolor: c.bg,
-          border: 1,
-          borderColor: c.border,
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-          <Info size={14} style={{ color: c.text, flexShrink: 0 }} />
-          <Typography variant="caption" sx={{ flex: 1, color: c.text, fontWeight: 500, fontSize: '0.75rem' }}>
-            {severity === 'critical'
-              ? t('chat.contextCritical', '上下文即将耗尽 ({{pct}}%)，建议压缩', { pct: Math.round(ratio * 100) })
-              : severity === 'warning'
-              ? t('chat.contextWarning', '上下文使用 {{pct}}%', { pct: Math.round(ratio * 100) })
-              : t('chat.contextInfo', '上下文已使用 {{pct}}% ({{used}}/{{total}})', {
-                  pct: Math.round(ratio * 100),
-                  used: formatContextLength(tokens),
-                  total: formatContextLength(contextLength),
-                })}
-          </Typography>
-          <Button
-            size="small"
-            variant="outlined"
-            disabled={compressing}
-            onClick={onCompress}
-            sx={{
-              minWidth: 0,
-              px: 1.5,
-              py: 0.25,
-              fontSize: '0.7rem',
-              borderRadius: '8px',
-              textTransform: 'none',
-              borderColor: c.bar,
-              color: c.text,
-              '&:hover': { borderColor: c.text, bgcolor: c.bg },
-            }}
-          >
-            {compressing ? t('chat.compressing', '压缩中...') : t('chat.compress', '压缩')}
-          </Button>
-        </Box>
-        <Box
-          sx={{
-            width: '100%',
-            height: 3,
-            borderRadius: 2,
-            bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)',
-            overflow: 'hidden',
-          }}
-        >
-          <Box
-            sx={{
-              width: `${Math.min(ratio * 100, 100)}%`,
-              height: '100%',
-              borderRadius: 2,
-              bgcolor: c.bar,
-              transition: 'width 0.5s ease',
-            }}
-          />
-        </Box>
-      </Box>
-    </Fade>
-  );
-});
-
-// ==================== 常量 ====================
-
-const DEFAULT_SYSTEM_PROMPT = 'You are a helpful assistant.';
-const DRAWER_WIDTH = 280;
-const MAX_FILE_COUNT = Infinity;
-const MAX_FILE_SIZE_TEXT = 200 * 1024 * 1024;
-const MAX_FILE_SIZE_IMAGE = 10 * 1024 * 1024;
-const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-const ALLOWED_CODE_TYPES = [
-  '.js', '.ts', '.jsx', '.tsx', '.mjs', '.cjs',
-  '.py', '.py3', '.pyx',
-  '.go', '.java', '.c', '.cpp', '.cs', '.rb', '.php', '.swift', '.kt',
-  '.json', '.yaml', '.yml', '.xml', '.html', '.css', '.scss', '.less',
-  '.sql', '.sh', '.bash', '.lua', '.rs', '.r', '.m', '.scala', '.clj'
-];
-const DEFAULT_TIMEOUT = 300;
-
-const API_TYPES: { value: ApiType; label: string }[] = [
-  { value: 'openai-chat', label: 'OpenAI Chat Completions' },
-  { value: 'openai-responses', label: 'OpenAI Responses' },
-  { value: 'anthropic-messages', label: 'Anthropic Messages' },
-  { value: 'gemini', label: 'Gemini' },
-];
-
-// ==================== 工具函数 ====================
-
-// 解析 thinking 标签
-function parseThinkingContent(content: string): { thinking: string; output: string } {
-  const thinkingMatch = content.match(/<thinking>([\s\S]*?)<\/thinking>/);
-  if (thinkingMatch) {
-    const thinking = thinkingMatch[1].trim();
-    const output = content.replace(/<thinking>[\s\S]*?<\/thinking>/, '').trim();
-    return { thinking, output };
-  }
-  return { thinking: '', output: content };
-}
-
-// ==================== 代码块组件 ====================
-
-interface CodeBlockProps {
-  className?: string;
-  children: React.ReactNode;
-}
-
-const CodeBlock = memo(function CodeBlock({ className, children }: CodeBlockProps) {
-  const { t = (key: string, defaultValue?: string) => defaultValue || key } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const theme = useTheme();
-  const codeString = String(children).replace(/\n$/, '');
-  const language = className?.replace('language-', '') || '';
-  const isSingleLine = !codeString.includes('\n');
-
-  const highlighted = useMemo(() => {
-    try {
-      if (language && hljs.getLanguage(language)) {
-        return hljs.highlight(codeString, { language }).value;
-      }
-      return codeString
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-    } catch {
-      return codeString;
-    }
-  }, [codeString, language]);
-
-  const handleCopy = async () => {
-    await copyToClipboard(codeString);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  // 单行代码段 → 内联样式，不染色
-  if (isSingleLine) {
-    return (
-      <Box
-        component="code"
-        sx={{
-          fontFamily: '"Fira Code", "JetBrains Mono", Consolas, monospace',
-          fontSize: '0.875em',
-          px: 1,
-          py: 0.3,
-          mx: 0.25,
-          borderRadius: '4px',
-          bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.05)',
-          color: theme.palette.mode === 'dark' ? '#e879f9' : '#9333ea',
-          display: 'inline',
-          whiteSpace: 'normal',
-          wordBreak: 'break-word',
-        }}
-      >
-        {codeString}
-      </Box>
-    );
-  }
-
-  return (
-    <Paper
-      elevation={0}
-      sx={{
-        position: 'relative',
-        bgcolor: theme.palette.mode === 'dark' ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.04)',
-        borderRadius: '8px',
-        my: 1.5,
-        overflow: 'hidden',
-        border: 1,
-        borderColor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
-      }}
-    >
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          px: 1.5,
-          py: 0.75,
-          bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.02)',
-          borderBottom: 1,
-          borderColor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
-        }}
-      >
-        <Typography
-          variant="caption"
-          sx={{
-            fontFamily: 'monospace',
-            color: 'text.secondary',
-            textTransform: 'uppercase',
-            fontSize: '0.7rem',
-            letterSpacing: '0.05em',
-          }}
-        >
-          {language || 'code'}
-        </Typography>
-        <Tooltip title={copied ? t('chat.copied') : t('chat.copyCode')}>
-          <IconButton size="small" onClick={handleCopy} sx={{ p: 0.5 }}>
-            {copied ? <Check size={14} /> : <Copy size={14} />}
-          </IconButton>
-        </Tooltip>
-      </Box>
-
-      <Box
-        component="pre"
-        sx={{
-          m: 0,
-          p: 1.5,
-          overflow: 'auto',
-          fontFamily: '"Fira Code", "JetBrains Mono", Consolas, monospace',
-          fontSize: '0.8125rem',
-          lineHeight: 1.6,
-          '& code': {
-            fontFamily: 'inherit',
-            fontSize: 'inherit',
-          },
-        }}
-      >
-        <code className={className} dangerouslySetInnerHTML={{ __html: highlighted }} />
-      </Box>
-    </Paper>
-  );
-});
-
-// ==================== 内联代码组件 ====================
-
-const InlineCode = memo(function InlineCode({ children }: { children: React.ReactNode }) {
-  const theme = useTheme();
-  return (
-    <Box
-      component="code"
-      sx={{
-        fontFamily: 'monospace',
-        fontSize: '0.875em',
-        px: 0.5,
-        py: 0.1,
-        mx: 0.25,
-        borderRadius: '3px',
-        bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)',
-        color: theme.palette.mode === 'dark' ? '#e879f9' : '#9333ea',
-        display: 'inline-block',
-      }}
-    >
-      {children}
-    </Box>
-  );
-});
-
-// ==================== Markdown 渲染组件 ====================
-
-interface MarkdownContentProps {
-  content: string;
-}
-
-const MarkdownContent = memo(function MarkdownContent({ content }: MarkdownContentProps) {
-  const theme = useTheme();
-
-  return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      components={{
-        code: ({ inline, className, children, ...props }: any) => {
-          if (inline) {
-            return <InlineCode>{children}</InlineCode>;
-          }
-          return <CodeBlock className={className}>{children}</CodeBlock>;
-        },
-        p: ({ children }) => (
-          <Typography
-            component="p"
-            sx={{
-              my: 1,
-              lineHeight: 1.7,
-              '&:first-of-type': { mt: 0 },
-              '&:last-of-type': { mb: 0 },
-            }}
-          >
-            {children}
-          </Typography>
-        ),
-        a: ({ href, children }) => (
-          <Box
-            component="a"
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            sx={{
-              color: 'primary.main',
-              textDecoration: 'none',
-              '&:hover': { textDecoration: 'underline' },
-            }}
-          >
-            {children}
-          </Box>
-        ),
-        ul: ({ children }) => (
-          <Box component="ul" sx={{ my: 1, pl: 2.5 }}>
-            {children}
-          </Box>
-        ),
-        ol: ({ children }) => (
-          <Box component="ol" sx={{ my: 1, pl: 2.5 }}>
-            {children}
-          </Box>
-        ),
-        li: ({ children }) => (
-          <Box component="li" sx={{ my: 0.5, lineHeight: 1.7 }}>
-            {children}
-          </Box>
-        ),
-        blockquote: ({ children }) => (
-          <Box
-            component="blockquote"
-            sx={{
-              my: 1.5,
-              pl: 2,
-              py: 0.5,
-              borderLeft: 3,
-              borderColor: 'primary.main',
-              bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.02)',
-              borderRadius: '0 4px 4px 0',
-              '& p': { my: 0.5 },
-            }}
-          >
-            {children}
-          </Box>
-        ),
-        table: ({ children }) => (
-          <Box sx={{ overflowX: 'auto', my: 1.5 }}>
-            <Box
-              component="table"
-              sx={{
-                width: '100%',
-                borderCollapse: 'collapse',
-                fontSize: '0.875rem',
-                '& th, & td': {
-                  border: 1,
-                  borderColor: 'divider',
-                  px: 1.5,
-                  py: 1,
-                  textAlign: 'left',
-                },
-                '& th': {
-                  bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)',
-                  fontWeight: 600,
-                },
-              }}
-            >
-              {children}
-            </Box>
-          </Box>
-        ),
-        h1: ({ children }) => (
-          <Typography variant="h5" sx={{ mt: 2, mb: 1, fontWeight: 600 }}>
-            {children}
-          </Typography>
-        ),
-        h2: ({ children }) => (
-          <Typography variant="h6" sx={{ mt: 2, mb: 1, fontWeight: 600 }}>
-            {children}
-          </Typography>
-        ),
-        h3: ({ children }) => (
-          <Typography variant="subtitle1" sx={{ mt: 1.5, mb: 0.75, fontWeight: 600 }}>
-            {children}
-          </Typography>
-        ),
-        hr: () => (
-          <Box
-            component="hr"
-            sx={{
-              my: 2,
-              border: 'none',
-              borderTop: 1,
-              borderColor: 'divider',
-            }}
-          />
-        ),
-      }}
-    >
-      {content}
-    </ReactMarkdown>
-  );
-});
-
-// ==================== 推理过程组件 (API级 reasoning_content) ====================
-
-interface ReasoningBlockProps {
-  content: string;
-  isStreaming?: boolean;
-}
-
-const ReasoningBlock = memo(function ReasoningBlock({ content, isStreaming }: ReasoningBlockProps) {
-  const { t = (key: string, defaultValue?: string) => defaultValue || key } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const theme = useTheme();
-  const charCount = content?.length || 0;
-  const previewTail = charCount > 160 ? `…${content.slice(-160)}` : content;
-
-  return (
-    <Box sx={{ mb: 1.5 }}>
-      <Box
-        onClick={() => setExpanded(v => !v)}
-        sx={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 0.75,
-          px: 1.25,
-          py: 0.5,
-          borderRadius: 9999,
-          bgcolor: 'surfaceContainer',
-          border: `1px solid ${theme.palette.outlineVariant}`,
-          cursor: 'pointer',
-          userSelect: 'none',
-          color: 'text.secondary',
-          '&:hover': { color: 'text.primary', borderColor: theme.palette.outline },
-          transition: 'all 0.15s',
-        }}
-      >
-        <Box
-          sx={{
-            width: 6,
-            height: 6,
-            borderRadius: '50%',
-            bgcolor: isStreaming ? 'primary.main' : 'text.disabled',
-            animation: isStreaming ? 'reasoning-pulse 1.2s ease-in-out infinite' : 'none',
-            '@keyframes reasoning-pulse': {
-              '0%, 100%': { opacity: 0.4, transform: 'scale(1)' },
-              '50%': { opacity: 1, transform: 'scale(1.3)' },
-            },
-          }}
-        />
-        <Typography variant="caption" sx={{ fontSize: '0.75rem', fontWeight: 600 }}>
-          {isStreaming
-            ? `${t('chat.reasoning', '推理中...')} (${charCount} 字)`
-            : `${t('chat.reasoned', '已完成推理')} · ${charCount} 字`}
-        </Typography>
-        {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-      </Box>
-
-      {isStreaming && !expanded && previewTail && (
-        <Box
-          sx={{
-            mt: 0.75,
-            px: 1.5,
-            py: 0.75,
-            borderRadius: 2,
-            bgcolor: 'surfaceContainerLowest',
-            border: `1px solid ${theme.palette.outlineVariant}`,
-            fontSize: '0.78rem',
-            color: 'text.secondary',
-            lineHeight: 1.5,
-            maxHeight: 56,
-            overflow: 'hidden',
-            whiteSpace: 'pre-wrap',
-          }}
-        >
-          {previewTail}
-        </Box>
-      )}
-
-      <Collapse in={expanded}>
-        <Box
-          sx={{
-            mt: 0.75,
-            p: 1.5,
-            borderRadius: 2.5,
-            bgcolor: 'surfaceContainerLowest',
-            border: `1px solid ${theme.palette.outlineVariant}`,
-            fontSize: '0.8125rem',
-            color: 'text.secondary',
-            lineHeight: 1.7,
-            whiteSpace: 'pre-wrap',
-            maxHeight: 360,
-            overflowY: 'auto',
-          }}
-        >
-          {content}
-        </Box>
-      </Collapse>
-    </Box>
-  );
-});
-
-// ==================== {t('chat.thinkingProcess')}组件 ====================
-
-interface ThinkingBlockProps {
-  content: string;
-}
-
-const ThinkingBlock = memo(function ThinkingBlock({ content }: ThinkingBlockProps) {
-  const { t = (key: string, defaultValue?: string) => defaultValue || key } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <Box sx={{ mb: 1.5 }}>
-      <Box
-        onClick={() => setExpanded(!expanded)}
-        sx={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 0.5,
-          cursor: 'pointer',
-          userSelect: 'none',
-          color: 'text.secondary',
-          '&:hover': { color: 'text.primary' },
-          transition: 'color 0.15s',
-        }}
-      >
-        <Brain size={12} />
-        <Typography variant="caption" sx={{ fontSize: '0.75rem', fontWeight: 500 }}>
-          {t('chat.thinkingProcess')}
-        </Typography>
-        {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-      </Box>
-      <Collapse in={expanded}>
-        <Box
-          sx={{
-            mt: 0.5,
-            pl: 1.5,
-            ml: 1,
-            borderLeft: 2,
-            borderColor: 'divider',
-            fontSize: '0.8125rem',
-            color: 'text.secondary',
-            lineHeight: 1.7,
-            whiteSpace: 'pre-wrap',
-          }}
-        >
-          {content}
-        </Box>
-      </Collapse>
-    </Box>
-  );
-});
-
-// ==================== 工具调用组件 ====================
-
-interface ToolCallBlockProps {
-  toolCalls: ToolCall[];
-}
-
-const TOOL_FRIENDLY_NAMES: Record<string, string> = {
-  terminal: '终端',
-  web_search: '搜索',
-  web_fetch: '网页获取',
-  file_read: '读取文件',
-  file_write: '写入文件',
-  file_list: '列出文件',
-  edit_file: '编辑文件',
-};
-
-function formatToolLine(tool: ToolCall): string {
-  let line = tool.name;
-  try {
-    const args = JSON.parse(tool.arguments);
-    if (tool.name === 'terminal') line += ` \`${args.command || ''}\``;
-    else if (tool.name === 'web_search') line += ` ${args.query || ''}`;
-    else if (tool.name === 'web_fetch') line += ` ${args.url || ''}`;
-    else if (tool.name === 'file_read') line += ` ${args.path || ''}`;
-    else if (tool.name === 'file_write') line += ` ${args.path || ''}`;
-    else if (tool.name === 'file_list') line += ` ${args.path || '/'}`;
-    else if (tool.name === 'edit_file') line += ` ${args.path || ''} (${(args.operations || []).length} ops)`;
-    else line += ` ${tool.arguments}`;
-  } catch {
-    line += ` ${tool.arguments}`;
-  }
-  if (tool.result) {
-    const r = tool.result.length > 200 ? tool.result.substring(0, 200) + '…' : tool.result;
-    line += `\n  → ${r.replace(/\n/g, '\n  ')}`;
-  }
-  return line;
-}
-
-const ToolCallBlock = memo(function ToolCallBlock({ toolCalls }: ToolCallBlockProps) {
-  const theme = useTheme();
-  const anyExecuting = toolCalls.some(tc => tc.status === 'executing');
-  const allDone = toolCalls.every(tc => tc.status === 'completed');
-  const [expanded, setExpanded] = useState(anyExecuting);
-
-  useEffect(() => {
-    if (anyExecuting) setExpanded(true);
-  }, [anyExecuting]);
-
-  const activeTool = toolCalls.find(tc => tc.status === 'executing');
-  const label = anyExecuting
-    ? `正在执行: ${activeTool?.name || '工具'} (${toolCalls.filter(t => t.status === 'completed').length}/${toolCalls.length})`
-    : allDone
-      ? `已完成 ${toolCalls.length} 个工具调用`
-      : `${toolCalls.length} 个工具调用`;
-
-  const content = toolCalls.map(t => formatToolLine(t)).join('\n');
-
-  return (
-    <Box sx={{ mb: 1.5 }}>
-      <Box
-        onClick={() => setExpanded(v => !v)}
-        sx={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 0.75,
-          px: 1.25,
-          py: 0.5,
-          borderRadius: 9999,
-          bgcolor: 'surfaceContainer',
-          border: `1px solid ${theme.palette.outlineVariant}`,
-          cursor: 'pointer',
-          userSelect: 'none',
-          color: 'text.secondary',
-          '&:hover': { color: 'text.primary', borderColor: theme.palette.outline },
-          transition: 'all 0.15s',
-        }}
-      >
-        <Box
-          sx={{
-            width: 6,
-            height: 6,
-            borderRadius: '50%',
-            bgcolor: anyExecuting ? 'primary.main' : allDone ? 'success.main' : 'text.disabled',
-            animation: anyExecuting ? 'reasoning-pulse 1.2s ease-in-out infinite' : 'none',
-          }}
-        />
-        <Typography variant="caption" sx={{ fontSize: '0.75rem', fontWeight: 600 }}>
-          {label}
-        </Typography>
-        {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-      </Box>
-      <Collapse in={expanded}>
-        <Box
-          sx={{
-            mt: 0.75,
-            p: 1.5,
-            borderRadius: 2.5,
-            bgcolor: 'surfaceContainerLowest',
-            border: `1px solid ${theme.palette.outlineVariant}`,
-            fontSize: '0.78rem',
-            fontFamily: 'ui-monospace, SFMono-Regular, monospace',
-            color: 'text.secondary',
-            lineHeight: 1.65,
-            whiteSpace: 'pre-wrap',
-            maxHeight: 280,
-            overflowY: 'auto',
-          }}
-        >
-          {content}
-        </Box>
-      </Collapse>
-    </Box>
-  );
-});
-
-// ==================== 图片附件组件 ====================
-interface ImageAttachmentProps {
-  file: {
-    id: string;
-    name: string;
-    type: string;
-    dataUrl?: string;
-    attachmentId?: string;
-  };
-  onPreview: (url: string) => void;
-}
-
-const ImageAttachment = memo(function ImageAttachment({ file, onPreview }: ImageAttachmentProps) {
-  const { token } = useAuth();
-  const [blobUrl, setBlobUrl] = useState<string>('');
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    // 如果有attachmentId，从服务器获取Blob URL
-    if (file.attachmentId && token) {
-      const loadBlobUrl = async () => {
-        try {
-          const { getAttachmentBlobUrl } = await import('../utils/attachments');
-          const url = await getAttachmentBlobUrl(token, file.attachmentId);
-          setBlobUrl(url);
-        } catch (err) {
-          console.error('Failed to load attachment:', err);
-          setError(true);
-        }
-      };
-      loadBlobUrl();
-    }
-
-    // 清理Blob URL
-    return () => {
-      if (blobUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(blobUrl);
-      }
-    };
-  }, [file.attachmentId, token]);
-
-  // 显示逻辑：优先使用Blob URL，其次base64，最后显示错误
-  const displayUrl = blobUrl || file.dataUrl;
-
-  if (error && !file.dataUrl) {
-    return (
-      <Box
-        sx={{
-          width: 80,
-          height: 80,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderRadius: '12px',
-          bgcolor: 'action.hover',
-        }}
-      >
-        <Typography variant="caption" color="text.secondary">
-          加载失败
-        </Typography>
-      </Box>
-    );
-  }
-
-  if (!displayUrl) {
-    return (
-      <Box
-        sx={{
-          width: 80,
-          height: 80,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderRadius: '12px',
-          bgcolor: 'action.hover',
-        }}
-      >
-        <CircularProgress size={24} />
-      </Box>
-    );
-  }
-
-  return (
-    <Box
-      component="img"
-      src={displayUrl}
-      alt={file.name}
-      onClick={() => onPreview(displayUrl)}
-      sx={{
-        width: 80,
-        height: 80,
-        objectFit: 'cover',
-        borderRadius: '12px',
-        cursor: 'pointer',
-        transition: 'transform 0.2s',
-        '&:hover': { transform: 'scale(1.05)' },
-      }}
-    />
-  );
-});
-
-// ==================== 消息组件 ====================
-
-interface MessageBubbleProps {
-  message: ChatMessage;
-  index: number;
-  isLoading: boolean;
-  isLastMessage: boolean;
-  isReadOnly: boolean;
-  onCopy: () => void;
-  onDelete: () => void;
-  onEdit: () => void;
-  onResend: () => void;
-  onImagePreview: (url: string) => void;
-  onInfo?: () => void;
-}
-
-const MessageBubble = memo(function MessageBubble({
-  message,
-  index,
-  isLoading,
-  isLastMessage,
-  isReadOnly,
-  onCopy,
-  onDelete,
-  onEdit,
-  onResend,
-  onImagePreview,
-  onInfo,
-}: MessageBubbleProps) {
-  const theme = useTheme();
-  const isUser = message.role === 'user';
-  const { t = (key: string, defaultValue?: string) => defaultValue || key } = useTranslation();
-  const [showActions, setShowActions] = useState(false);
-
-  if (message.role === 'system') return null;
-
-  // 解析思考内容
-  const { thinking, output } = useMemo(() => {
-    if (!isUser && message.content) {
-      return parseThinkingContent(message.content);
-    }
-    return { thinking: message.thinking || '', output: message.content };
-  }, [message.content, message.thinking, isUser]);
-
-  // 用户消息
-  if (isUser) {
-    return (
-      <Box
-        sx={{
-          display: 'flex',
-          justifyContent: 'flex-end',
-          mb: 2,
-          px: 2,
-          animation: 'msg-slide-up 0.3s ease-out',
-        }}
-        onMouseEnter={() => setShowActions(true)}
-        onMouseLeave={() => setShowActions(false)}
-      >
-        <Box sx={{ maxWidth: { xs: '85%', sm: '70%' }, minWidth: 0 }}>
-          {message.files && message.files.length > 0 && (
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1, justifyContent: 'flex-end' }}>
-              {message.files.map((file) => (
-                <Box key={file.id}>
-                  {file.type.startsWith('image/') ? (
-                    <ImageAttachment file={file} onPreview={onImagePreview} />
-                  ) : (
-                    <Chip size="small" icon={<Paperclip size={14} />} label={file.name} sx={{ borderRadius: '8px' }} />
-                  )}
-                </Box>
-              ))}
-            </Box>
-          )}
-
-          <Paper
-            elevation={0}
-            sx={{
-              px: 2,
-              py: 1.25,
-              borderRadius: '18px',
-              bgcolor: 'primary.main',
-              color: 'primary.contrastText',
-              wordBreak: 'break-word',
-            }}
-          >
-            <Typography sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.6, fontSize: '0.9375rem' }}>
-              {message.content}
-            </Typography>
-          </Paper>
-
-          <Fade in={showActions}>
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5, mt: 0.5 }}>
-              <Tooltip title="复制">
-                <IconButton 
-                  size="small" 
-                  onClick={onCopy} 
-                  sx={{ opacity: 0.6 }}
-                  disabled={isReadOnly}
-                >
-                  <Copy size={14} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="编辑">
-                <IconButton 
-                  size="small" 
-                  onClick={onEdit} 
-                  sx={{ opacity: isReadOnly ? 0.3 : 0.6 }}
-                  disabled={isReadOnly}
-                >
-                  <Edit3 size={14} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="重发">
-                <IconButton 
-                  size="small" 
-                  onClick={onResend} 
-                  sx={{ opacity: isReadOnly ? 0.3 : 0.6 }}
-                  disabled={isReadOnly}
-                >
-                  <RotateCcw size={14} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="删除">
-                <IconButton 
-                  size="small" 
-                  onClick={onDelete} 
-                  sx={{ opacity: isReadOnly ? 0.3 : 0.6 }}
-                  disabled={isReadOnly}
-                >
-                  <Trash2 size={14} />
-                </IconButton>
-              </Tooltip>
-            </Box>
-          </Fade>
-        </Box>
-      </Box>
-    );
-  }
-
-  // AI 消息
-  return (
-    <Box
-      sx={{
-        display: 'flex',
-        gap: 1.5,
-        mb: 2,
-        px: 2,
-        animation: 'msg-slide-up 0.3s ease-out',
-        animationFillMode: 'both',
-      }}
-      onMouseEnter={() => setShowActions(true)}
-      onMouseLeave={() => setShowActions(false)}
-    >
-      <Avatar
-        sx={{
-          width: 32,
-          height: 32,
-          bgcolor: theme.palette.mode === 'dark'
-            ? (message._isStreaming ? 'rgba(59,130,246,0.2)' : 'rgba(255,255,255,0.1)')
-            : (message._isStreaming ? 'rgba(59,130,246,0.12)' : 'rgba(0,0,0,0.06)'),
-          color: 'text.primary',
-          flexShrink: 0,
-          transition: 'background-color 0.3s',
-        }}
-      >
-        {message._isStreaming && !message.content ? (
-          <CircularProgress size={16} color="inherit" />
-        ) : message._isStreaming ? (
-          <Box
-            component="span"
-            sx={{
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              bgcolor: '#3b82f6',
-              animation: 'streaming-dot 1.4s ease-in-out infinite',
-              '@keyframes streaming-dot': {
-                '0%, 100%': { opacity: 0.3, transform: 'scale(0.8)' },
-                '50%': { opacity: 1, transform: 'scale(1.2)' },
-              },
-            }}
-          />
-        ) : (
-          <Sparkles size={16} />
-        )}
-      </Avatar>
-
-      <Box sx={{ flex: 1, minWidth: 0, maxWidth: { xs: '100%', sm: '85%' } }}>
-        {/* API级推理内容 (reasoning_content) - 优先于 <thinking> 标签 */}
-        {message.reasoning_content ? (
-          <ReasoningBlock
-            content={message.reasoning_content}
-            isStreaming={message._isStreaming || (isLoading && isLastMessage)}
-          />
-        ) : thinking ? (
-          <ThinkingBlock content={thinking} />
-        ) : null}
-
-        {/* 工具调用 */}
-        {message.toolCalls && message.toolCalls.length > 0 && <ToolCallBlock toolCalls={message.toolCalls} />}
-
-        {/* 主要内容 */}
-        <Box
-          sx={{
-            px: 0,
-            py: 0.5,
-            wordBreak: 'break-word',
-          }}
-        >
-          {output ? (
-            <Box sx={{ fontSize: '0.9375rem' }}>
-              <MarkdownContent content={output} />
-              {message._isStreaming && (
-                <Box
-                  component="span"
-                  sx={{
-                    display: 'inline-flex',
-                    verticalAlign: 'middle',
-                    gap: 0.25,
-                    ml: 0.5,
-                    '& span': {
-                      width: 4,
-                      height: 4,
-                      borderRadius: '50%',
-                      bgcolor: 'text.disabled',
-                      animation: 'stream-dots 1.4s infinite',
-                    },
-                    '& span:nth-of-type(2)': { animationDelay: '0.2s' },
-                    '& span:nth-of-type(3)': { animationDelay: '0.4s' },
-                    '@keyframes stream-dots': {
-                      '0%, 80%, 100%': { opacity: 0.2, transform: 'translateY(0)' },
-                      '40%': { opacity: 1, transform: 'translateY(-2px)' },
-                    },
-                  }}
-                >
-                  <span />
-                  <span />
-                  <span />
-                </Box>
-              )}
-            </Box>
-          ) : (isLoading || message._isStreaming) && isLastMessage ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Box
-                sx={{
-                  display: 'flex',
-                  gap: 0.5,
-                  '& span': {
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    bgcolor: 'text.secondary',
-                    animation: 'pulse 1.4s infinite',
-                  },
-                  '& span:nth-of-type(2)': { animationDelay: '0.2s' },
-                  '& span:nth-of-type(3)': { animationDelay: '0.4s' },
-                  '@keyframes pulse': {
-                    '0%, 80%, 100%': { opacity: 0.3 },
-                    '40%': { opacity: 1 },
-                  },
-                }}
-              >
-                <span />
-                <span />
-                <span />
-              </Box>
-              <Typography variant="body2" color="text.secondary">
-                {t('chat.thinking')}
-              </Typography>
-            </Box>
-          ) : null}
-        </Box>
-
-        {output && (
-          <Fade in={showActions}>
-            <Box sx={{ display: 'flex', gap: 0.5, mt: 0.5 }}>
-              <Tooltip title="复制">
-                <IconButton size="small" onClick={onCopy} sx={{ opacity: 0.6 }}>
-                  <Copy size={14} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="查看信息">
-                <IconButton size="small" onClick={onInfo} sx={{ opacity: 0.6 }}>
-                  <Info size={14} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="删除">
-                <IconButton 
-                  size="small" 
-                  onClick={onDelete} 
-                  sx={{ opacity: isReadOnly ? 0.3 : 0.6 }}
-                  disabled={isReadOnly}
-                >
-                  <Trash2 size={14} />
-                </IconButton>
-              </Tooltip>
-            </Box>
-          </Fade>
-        )}
-      </Box>
-    </Box>
-  );
-});
-
-// ==================== 主组件 ====================
+import { ChatSettingsDialog, type ChatSessionParams } from '../components/chat/ChatSettingsDialog';
+import { ChatSidebar } from './chat/ChatSidebar';
+import { ChatComposer } from './chat/ChatComposer';
+import { ContextWarningBar, MessageBubble } from './chat/MarkdownRenderers';
+import {
+  type ChatMessage,
+  type ChatSession,
+  type ToolCall,
+  type UploadedFile,
+  DEFAULT_SYSTEM_PROMPT,
+  DEFAULT_TIMEOUT,
+  CHAT_DRAWER_WIDTH,
+  MAX_FILE_SIZE_IMAGE,
+  MAX_FILE_SIZE_TEXT,
+  estimateMessagesTokens,
+  isImageFile,
+  isCodeFile,
+} from './chat/types';
 
 export function UserChatPage() {
-  const { t = (key: string, defaultValue?: string) => defaultValue || key } = useTranslation();
-  const { token } = useAuth();
-  const { user } = useAuth();
+  const { t } = useTranslation();
+  const { token, user } = useAuth();
   const { models } = useServer();
-  const { toggleMobileOpen } = useSidebar();
-  const { sessions, currentSessionId, setCurrentSessionId, createNewSession, deleteSession, updateSession, setSessions, loadSessionFromServer, loadSessionsFromServer, sessionsLoading } = useChat();
-  const currentSession = useMemo(() => sessions.find(s => s.id === currentSessionId) || null, [sessions, currentSessionId]);
+  const {
+    sessions,
+    currentSessionId,
+    setCurrentSessionId,
+    createNewSession,
+    deleteSession,
+    updateSession,
+    setSessions,
+    loadSessionFromServer,
+  } = useChat();
+  const currentSession = useMemo(
+    () => (sessions.find((s) => s.id === currentSessionId) || null) as ChatSession | null,
+    [sessions, currentSessionId]
+  );
+
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const { id: sessionIdFromUrl } = useParams<{ id?: string }>();
   const navigate = useNavigate();
 
-  // 状态
+  // State
   const [input, setInput] = useState('');
   const [files, setFiles] = useState<UploadedFile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [sessionDrawerOpen, setSessionDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [renameTitle, setRenameTitle] = useState('');
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [modelAnchor, setModelAnchor] = useState<null | HTMLElement>(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '' });
-  const [isReadOnly, setIsReadOnly] = useState(false);
-  const [sessionDrawerOpen, setSessionDrawerOpen] = useState(false);
   const [messageQueue, setMessageQueue] = useState<Array<{ input: string; files: UploadedFile[] }>>([]);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
   const [compressing, setCompressing] = useState(false);
-  const [editingTitle, setEditingTitle] = useState('');
-  const [editingSystemPrompt, setEditingSystemPrompt] = useState('');
-  const [editingModel, setEditingModel] = useState('');
-  const [editingApiType, setEditingApiType] = useState<ApiType>('openai-chat');
-  const [editingStream, setEditingStream] = useState(false);
-  const [editingTimeout, setEditingTimeout] = useState(DEFAULT_TIMEOUT);
-  const [modelAnchor, setModelAnchor] = useState<null | HTMLElement>(null);
-  const [optionsAnchor, setOptionsAnchor] = useState<null | HTMLElement>(null);
-  const [imagePreviewOpen, setImagePreviewOpen] = useState(false);
-  const [previewImageUrl, setPreviewImageUrl] = useState('');
-  const [messageInfoOpen, setMessageInfoOpen] = useState(false);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [messageInfo, setMessageInfo] = useState<ChatMessage | null>(null);
+  const [editMessageState, setEditMessageState] = useState<{ index: number; content: string } | null>(null);
   const [isUserNearBottom, setIsUserNearBottom] = useState(true);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const streamContentRef = useRef<string>('');
-  const reasoningContentRef = useRef<string>('');
-  const streamFinishedRef = useRef<boolean>(false);
-  const userCancelledRef = useRef<boolean>(false);
-  const sessionsRef = useRef(sessions);
-  sessionsRef.current = sessions;
-  const sessionsLoadingRef = useRef(sessionsLoading);
-  sessionsLoadingRef.current = sessionsLoading;
-  const streamUpdateTimeoutRef = useRef<number | null>(null);
+
+  // Per-session customization params (persisted in localStorage per session)
+  const [sessionParams, setSessionParams] = useState<ChatSessionParams>({
+    systemPrompt: DEFAULT_SYSTEM_PROMPT,
+    temperature: 0.7,
+    topP: 1,
+    maxTokens: 4096,
+    stream: true,
+    thinking: false,
+    reasoningEffort: 'medium',
+    enableBuiltinTools: true,
+  });
+
+  // Workspace resize
   const [workspaceWidth, setWorkspaceWidth] = useState(() => {
     const saved = localStorage.getItem('workspaceWidth');
     return saved ? parseInt(saved, 10) : 400;
@@ -1358,9 +127,57 @@ export function UserChatPage() {
   const workspaceWidthRef = useRef(workspaceWidth);
   workspaceWidthRef.current = workspaceWidth;
   const workspaceResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
-  const messageContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // ==================== Workspace 拖拽缩放 ====================
+  const messageContainerRef = useRef<HTMLDivElement | null>(null);
+  const streamContentRef = useRef<string>('');
+  const reasoningContentRef = useRef<string>('');
+  const streamUpdateTimeoutRef = useRef<number | null>(null);
+  const userCancelledRef = useRef<boolean>(false);
+
+  const isReadOnly = Boolean(currentSession?.isReadOnly);
+
+  // Sync URL session id
+  useEffect(() => {
+    if (sessionIdFromUrl && sessionIdFromUrl !== currentSessionId) {
+      const existing = sessions.find((s) => s.id === sessionIdFromUrl);
+      if (existing) {
+        setCurrentSessionId(sessionIdFromUrl);
+      } else {
+        loadSessionFromServer(sessionIdFromUrl).then((loaded) => {
+          if (loaded) {
+            setSessions((prev) =>
+              prev.some((s) => s.id === loaded.id) ? prev : [loaded, ...prev]
+            );
+            setCurrentSessionId(loaded.id);
+          }
+        });
+      }
+    }
+  }, [sessionIdFromUrl, currentSessionId, sessions, setCurrentSessionId, loadSessionFromServer, setSessions]);
+
+  // Sync sessionParams when switching session
+  useEffect(() => {
+    if (!currentSession) return;
+    let savedExtras: Partial<ChatSessionParams> = {};
+    try {
+      const raw = localStorage.getItem(`chat_params_${currentSession.id}`);
+      if (raw) savedExtras = JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    setSessionParams({
+      systemPrompt: currentSession.systemPrompt || DEFAULT_SYSTEM_PROMPT,
+      temperature: savedExtras.temperature ?? 0.7,
+      topP: savedExtras.topP ?? 1,
+      maxTokens: savedExtras.maxTokens ?? 4096,
+      stream: currentSession.stream ?? true,
+      thinking: currentSession.thinking ?? false,
+      reasoningEffort: currentSession.reasoningEffort || 'medium',
+      enableBuiltinTools: savedExtras.enableBuiltinTools ?? true,
+    });
+  }, [currentSession?.id]);
+
+  // Workspace resize handlers
   const handleWorkspaceResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     workspaceResizeRef.current = { startX: e.clientX, startWidth: workspaceWidthRef.current };
@@ -1373,8 +190,7 @@ export function UserChatPage() {
       if (!workspaceResizeRef.current) return;
       const { startX, startWidth } = workspaceResizeRef.current;
       const diff = startX - e.clientX;
-      const newWidth = Math.max(200, Math.min(800, startWidth + diff));
-      setWorkspaceWidth(newWidth);
+      setWorkspaceWidth(Math.max(240, Math.min(800, startWidth + diff)));
     };
     const handleMouseUp = () => {
       if (!workspaceResizeRef.current) return;
@@ -1391,588 +207,234 @@ export function UserChatPage() {
     };
   }, []);
 
-  const scrollToBottom = useCallback((behavior?: ScrollBehavior) => {
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const container = messageContainerRef.current;
     if (!container) return;
-    container.scrollTo({ top: container.scrollHeight, behavior: behavior || 'auto' });
-  }, []);
-
-  useEffect(() => {
-    const container = messageContainerRef.current;
-    if (!container) return;
-
-    const handleScroll = () => {
-      const { scrollTop, scrollHeight, clientHeight } = container;
-      setIsUserNearBottom(scrollHeight - scrollTop - clientHeight < 100);
-    };
-
-    container.addEventListener('scroll', handleScroll);
-    return () => container.removeEventListener('scroll', handleScroll);
+    container.scrollTo({ top: container.scrollHeight, behavior });
   }, []);
 
   useEffect(() => {
     if (isUserNearBottom) {
-      scrollToBottom();
+      scrollToBottom('auto');
     }
-  }, [sessions, currentSessionId, isUserNearBottom, scrollToBottom]);
+  }, [currentSession?.messages, isUserNearBottom, scrollToBottom]);
 
-  // ==================== 会话管理 ====================
+  const handleScrollMessages = useCallback(() => {
+    const el = messageContainerRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setIsUserNearBottom(distance < 120);
+  }, []);
 
+  // Session creation
   const handleCreateNewSession = useCallback(async () => {
-    if (!user) {
-      setError(t('chat.loginRequired', '请先登录'));
-      return;
+    const created = await createNewSession();
+    if (created) {
+      navigate(`/chat/session/${created.id}`, { replace: true });
+      setMobileDrawerOpen(false);
     }
-    setError(''); // 清除错误提示
-    const newSession = await createNewSession();
-    if (newSession) {
-      await updateSession(newSession.id, {
-        title: t('chat.newSession', '新对话'),
-        // 不设置初始模型，用户需要在首次聊天时选择
-        model: '',
-      });
-      // 确保 isReadOnly 在更新会话后设置为 false
-      setIsReadOnly(false);
-    }
-  }, [t, createNewSession, updateSession, user]);
-
-  // ==================== 处理 URL 参数和会话加载 ====================
-
-  // 处理 URL 中的会话 ID
-  useEffect(() => {
-    // 如果没有 URL 参数，只在首次加载且没有当前会话时处理
-    if (!sessionIdFromUrl) {
-      // 只在真正需要时才设置会话ID，避免干扰其他操作
-      return;
-    }
-
-    // 有 URL 参数，尝试加载指定会话
-    console.log(`[Chat] Loading session from URL: ${sessionIdFromUrl}`);
-
-    // 先检���会话是否已经在列表中
-    const existingSession = sessions.find((s) => s.id === sessionIdFromUrl);
-    if (existingSession) {
-      // 已经加载过，直接使用
-      console.log(`[Chat] Session already loaded: ${sessionIdFromUrl}`);
-      setCurrentSessionId(sessionIdFromUrl);
-      setError('');
-      return;
-    }
-
-    // 会话不在列表中，从服务器加载
-    setCurrentSessionId(sessionIdFromUrl);
-    loadSessionFromServer(sessionIdFromUrl)
-      .then((sessionData) => {
-        if (!sessionData) {
-          // 可能会话还在加载中（会话列表未完成），跳过错误
-          const currentSessions = sessionsRef.current;
-          const nowInList = currentSessions.some(s => s.id === sessionIdFromUrl);
-          if (!nowInList) {
-            const stillLoading = sessionsLoadingRef.current;
-            if (!stillLoading) {
-              // 列表已加载完且不包含该会话 → 真正不存在
-              console.log(`[Chat] Session not found or no permission: ${sessionIdFromUrl}`);
-              setError(t('chat.sessionNotFound', '会话不存在或无权限访问'));
-            }
-            // 否则：列表还在加载中，跳过错误，等列表加载完再判断
-          }
-          return;
-        }
-
-        console.log(`[Chat] Session loaded: isOwner=${sessionData.isOwner}, isReadOnly=${sessionData.isReadOnly}, messages=${sessionData.messages?.length || 0}`);
-        setError(''); // 清除错误
-
-        // 关键：添加到本地会话列表，以便 currentSession 能找到
-        setSessions((prev) => [...prev, sessionData]);
-      })
-      .catch((err) => {
-        console.error(`[Chat] Error loading session: ${err}`);
-        setError(t('chat.sessionNotFound', '会话不存在或无权限访问'));
-      });
-  }, [sessionIdFromUrl, loadSessionFromServer]); // 移除 sessions 依赖，避免重复触发
-
-  // 单独的 useEffect 用于初始化时自动选择会话
-  useEffect(() => {
-    // 只在没有 URL 参数时执行
-    if (sessionIdFromUrl) {
-      return;
-    }
-
-    // 如果没有当前会话，但有会话列表，选择第一个
-    if (!currentSessionId && sessions.length > 0) {
-      console.log(`[Chat] Auto-selecting first session: ${sessions[0].id}`);
-      setCurrentSessionId(sessions[0].id);
-      setError('');
-    } else if (!currentSessionId && sessions.length === 0 && user) {
-      // 如果没有任何会话且用户已登录，创建新会话
-      console.log(`[Chat] No sessions, creating new session`);
-      setError('');
-      handleCreateNewSession();
-    }
-  }, [sessionIdFromUrl, currentSessionId, sessions.length, user, handleCreateNewSession]);
-
-  // 监听 currentSessionId 变化，更新只读状态
-  useEffect(() => {
-    if (!currentSessionId) return;
-
-    const session = sessions.find((s) => s.id === currentSessionId);
-    if (!session) {
-      console.log(`[Chat] Session not found in list: ${currentSessionId}`);
-      // 如果会话列表已加载完毕但仍找不到，且是从URL加载的，显示错误
-      if (!sessionsLoading && sessions.length > 0 && sessionIdFromUrl === currentSessionId) {
-        setError(t('chat.sessionNotFound', '会话不存在或无权限访问'));
-      }
-      return;
-    }
-
-    // 从会话数据中获取权限信息（服务器已经计算过）
-    const readonly = session.isReadOnly ?? false;
-    console.log(`[Chat] Session changed: id=${currentSessionId}, isReadOnly=${readonly}, messages=${session.messages?.length || 0}`);
-    setIsReadOnly(readonly);
-    setError('');
-  }, [currentSessionId, sessions, sessionsLoading, sessionIdFromUrl, t]);
-
-  // ===== 服务器托管流：轮询 _isStreaming 消息的更新 =====
-  // 当消息有 _isStreaming: true 时，定时刷新会话获取最新内容
-  useEffect(() => {
-    if (!currentSessionId || !token) return;
-
-    const hasStreaming = sessions.some(s =>
-      s.id === currentSessionId &&
-      s.messages?.some((m: any) => m._isStreaming === true && m.role === 'assistant')
-    );
-
-    if (!hasStreaming) return;
-
-    console.log('[Chat] Streaming in progress, starting poll');
-
-    const poll = async () => {
-      try {
-        const resp = await fetch(`/api/session/${currentSessionId}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!resp.ok) return;
-        const data = await resp.json();
-        if (data?.messages) {
-          setSessions(prev => prev.map(s =>
-            s.id === currentSessionId
-              ? { ...s, messages: data.messages, updatedAt: Date.now() }
-              : s
-          ));
-        }
-      } catch {}
-    };
-
-    const interval = setInterval(poll, 2000);
-    return () => clearInterval(interval);
-  }, [currentSessionId, sessions, token]);
+  }, [createNewSession, navigate]);
 
   const handleDeleteSession = useCallback(
     async (sessionId: string) => {
-      await deleteSession(sessionId);
-      setMenuAnchor(null);
-    },
-    [deleteSession]
-  );
-
-  const openSettings = useCallback(
-    (sessionId: string) => {
-      const session = sessions.find((s) => s.id === sessionId);
-      if (!session) return;
-      setSelectedSessionId(sessionId);
-      setEditingTitle(session.title);
-      setEditingSystemPrompt(session.systemPrompt);
-      setEditingModel(session.model);
-      setEditingApiType(session.apiType);
-      setEditingStream(session.stream);
-      setEditingTimeout(session.timeout || DEFAULT_TIMEOUT);
-      setSettingsOpen(true);
-      setMenuAnchor(null);
-    },
-    [sessions]
-  );
-
-  const saveSettings = useCallback(async () => {
-    if (!selectedSessionId) return;
-    await updateSession(selectedSessionId, {
-      title: editingTitle,
-      systemPrompt: editingSystemPrompt,
-      model: editingModel,
-      apiType: editingApiType,
-      stream: editingStream,
-      timeout: editingTimeout,
-    });
-    setSettingsOpen(false);
-  }, [selectedSessionId, editingTitle, editingSystemPrompt, editingModel, editingApiType, editingStream, editingTimeout, updateSession]);
-
-  // 快捷更新模型
-  const updateCurrentModel = useCallback(
-    async (modelId: string) => {
-      if (!currentSessionId) return;
-      await updateSession(currentSessionId, {
-        model: modelId,
-      });
-      setModelAnchor(null);
-    },
-    [currentSessionId, updateSession]
-  );
-
-  // 快捷更新流式设置
-  const updateCurrentStream = useCallback(
-    (stream: boolean) => {
-      if (!currentSessionId) return;
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id === currentSessionId) {
-            return { ...s, stream, updatedAt: Date.now() };
-          }
-          return s;
-        })
-      );
-    },
-    [currentSessionId]
-  );
-
-  // 快捷更新思考模式
-  const updateCurrentThinking = useCallback(
-    (thinking: boolean) => {
-      if (!currentSessionId) return;
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id === currentSessionId) {
-            if (thinking) {
-              const selectedModel = models.find(m => m.id === s.model);
-              const modelType = selectedModel?.thinkingModelType || '';
-              const effortDefault = modelType === 'deepseek' ? 'high' : 'medium';
-              return {
-                ...s,
-                thinking: true,
-                reasoningEffort: (s.reasoningEffort || effortDefault) as any,
-                thinkingBudgetTokens: s.thinkingBudgetTokens || 4096,
-                updatedAt: Date.now(),
-              };
-            }
-            return { ...s, thinking, updatedAt: Date.now() };
-          }
-          return s;
-        })
-      );
-    },
-    [currentSessionId, models]
-  );
-
-  // 当 session 加载时（含从服务器加载的旧会话），初始化思考参数默认值
-  useEffect(() => {
-    if (!currentSession || !currentSession.thinking || !models.length) return;
-    const selectedModel = models.find(m => m.id === currentSession.model);
-    if (!selectedModel?.thinkingModel) return;
-    const modelType = selectedModel.thinkingModelType || '';
-    const needsInit = !currentSession.reasoningEffort || !currentSession.thinkingBudgetTokens;
-    if (!needsInit) return;
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id === currentSessionId && !s.reasoningEffort) {
-          return {
-            ...s,
-            reasoningEffort: (modelType === 'deepseek' ? 'high' : 'medium') as any,
-            thinkingBudgetTokens: s.thinkingBudgetTokens || 4096,
-          };
-        }
-        return s;
-      })
-    );
-  }, [currentSession?.id, currentSession?.thinking, models]);
-
-  // 快捷更新超时设置
-  const updateCurrentTimeout = useCallback(
-    (timeout: number) => {
-      if (!currentSessionId) return;
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id === currentSessionId) {
-            return { ...s, timeout, updatedAt: Date.now() };
-          }
-          return s;
-        })
-      );
-    },
-    [currentSessionId]
-  );
-
-  // ==================== 文件处理 ====================
-
-  const readFileAsDataUrl = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  };
-
-  const readFileAsText = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = reject;
-      reader.readAsText(file);
-    });
-  };
-
-  const readFileAsBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  };
-
-  const isZipFile = (file: File): boolean => {
-    return file.type === 'application/zip' || file.type === 'application/x-zip-compressed' || file.name.endsWith('.zip');
-  };
-
-  // 检查文件是否是支持的类型
-  const isSupportedFileType = (file: File): boolean => {
-    if (isZipFile(file)) return true;
-    const isImage = ALLOWED_IMAGE_TYPES.includes(file.type);
-    const isText = file.type.startsWith('text/') || file.name.endsWith('.txt') || file.name.endsWith('.md');
-    const isCode = ALLOWED_CODE_TYPES.some(ext => file.name.toLowerCase().endsWith(ext));
-    return isImage || isText || isCode;
-  };
-
-  // 判断是否为图片文件
-  const isImageFile = (file: File): boolean => {
-    return ALLOWED_IMAGE_TYPES.includes(file.type);
-  };
-
-  const handleChooseFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = event.target.files;
-    if (!selected || selected.length === 0) return;
-
-    // 不限制文件数量
-
-    const fileArray = Array.from(selected);
-    const nextFiles: UploadedFile[] = [];
-
-    for (let i = 0; i < fileArray.length; i++) {
-      const file = fileArray[i];
-
-      if (!isSupportedFileType(file)) continue;
-
-      const maxSize = isImageFile(file) ? MAX_FILE_SIZE_IMAGE : MAX_FILE_SIZE_TEXT;
-      if (file.size > maxSize) {
-        setError(isImageFile(file) ? '图片最大10MB' : '文件最大200MB');
-        continue;
+      const ok = await deleteSession(sessionId);
+      if (ok && currentSessionId === sessionId) {
+        navigate('/chat', { replace: true });
       }
+    },
+    [deleteSession, currentSessionId, navigate]
+  );
 
-      // ZIP 文件单独处理（不上传为附件，而是解压为项目文件树）
-      if (isZipFile(file)) {
-        const zipId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-        const zipEntry: UploadedFile = {
-          id: zipId,
+  const handleUpdateParams = useCallback(
+    (next: ChatSessionParams) => {
+      setSessionParams(next);
+      if (!currentSession) return;
+      try {
+        localStorage.setItem(
+          `chat_params_${currentSession.id}`,
+          JSON.stringify({
+            temperature: next.temperature,
+            topP: next.topP,
+            maxTokens: next.maxTokens,
+            enableBuiltinTools: next.enableBuiltinTools,
+          })
+        );
+      } catch {
+        // ignore
+      }
+      updateSession(currentSession.id, {
+        systemPrompt: next.systemPrompt,
+        stream: next.stream,
+        thinking: next.thinking,
+        reasoningEffort: next.reasoningEffort,
+      } as any);
+    },
+    [currentSession, updateSession]
+  );
+
+  // File handling
+  const handleChooseFiles = useCallback(
+    async (event: React.ChangeEvent<HTMLInputElement>) => {
+      const selected = event.target.files;
+      if (!selected || selected.length === 0) return;
+
+      const fileArray = Array.from(selected);
+      for (const file of fileArray) {
+        const isImg = isImageFile(file);
+        const isTxt = isCodeFile(file.name) || file.type.startsWith('text/') || file.name.endsWith('.md');
+        const isZip = file.name.toLowerCase().endsWith('.zip');
+
+        if (!isImg && !isTxt && !isZip) {
+          setError(`不支持的文件格式: ${file.name}`);
+          continue;
+        }
+
+        const maxSize = isImg ? MAX_FILE_SIZE_IMAGE : MAX_FILE_SIZE_TEXT;
+        if (file.size > maxSize) {
+          setError(isImg ? '图片最大 10MB' : '文件最大 200MB');
+          continue;
+        }
+
+        if (isZip && currentSessionId && token) {
+          const reader = new FileReader();
+          reader.onload = async () => {
+            const base64 = String(reader.result || '').split(',')[1];
+            if (!base64) return;
+            try {
+              const res = await fetch(`/api/session/${currentSessionId}/files/upload-zip`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ zipBase64: base64 }),
+              });
+              const data = await res.json();
+              if (data.fileTree) {
+                setSessions((prev) =>
+                  prev.map((s) => (s.id === currentSessionId ? { ...s, fileTree: data.fileTree } : s))
+                );
+                setSnackbar({ open: true, message: `已解压项目: ${file.name}` });
+              }
+            } catch (e: any) {
+              setError(`ZIP 解压失败: ${e.message}`);
+            }
+          };
+          reader.readAsDataURL(file);
+          continue;
+        }
+
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        const entry: UploadedFile = {
+          id,
           name: file.name,
-          type: file.type,
+          type: file.type || 'text/plain',
           size: file.size,
           loading: true,
-          progress: 0,
+          progress: 30,
         };
-        nextFiles.push(zipEntry);
-        continue;
-      }
+        setFiles((prev) => [...prev, entry]);
 
-      const uploaded: UploadedFile = {
-        id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-        name: file.name,
-        type: file.type,
-        size: file.size,
-        loading: true, // 初始为加载状态
-        progress: 0,
-      };
-
-      // 立即添加到列表（显示加载状态）
-      nextFiles.push(uploaded);
-    }
-
-    // 立即更新状态，显示文件（带加载状态）
-    setFiles((prev) => [...prev, ...nextFiles]);
-    event.target.value = '';
-
-    // 处理 ZIP 文件上传解压
-    const zipFiles = fileArray.filter(f => isZipFile(f));
-    for (const zipFile of zipFiles) {
-      try {
-        const base64 = await readFileAsBase64(zipFile);
-        const token = localStorage.getItem('token');
-        if (token && currentSessionId) {
-          const res = await fetch(`/api/session/${currentSessionId}/files/upload-zip`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ zipBase64: base64 }),
-          });
-          const data = await res.json();
-          if (data.fileTree) {
-            setSessions((prev) =>
-              prev.map((s) =>
-                s.id === currentSessionId ? { ...s, fileTree: data.fileTree } : s
+        if (isImg) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            setFiles((prev) =>
+              prev.map((f) =>
+                f.id === id ? { ...f, dataUrl: String(reader.result || ''), loading: false, progress: 100 } : f
               )
             );
-            setSnackbar({ open: true, message: `Project extracted: ${zipFile.name}` });
-          }
-        }
-      } catch (e: any) {
-        console.error('[Chat] Zip extraction failed:', e);
-        setError(`Zip extraction failed: ${e.message}`);
-      }
-      // 从文件列表中移除 zip 条目
-      setFiles((prev) => prev.filter(f => !isZipFile(new File([], f.name, { type: f.type }))));
-    }
-
-    // 异步处理文件加载
-    for (const uploaded of nextFiles.filter(f => !isZipFile(new File([], f.name, { type: f.type })))) {
-      const file = fileArray.find(f => f.name === uploaded.name && f.size === uploaded.size);
-      if (!file) continue;
-
-      const isImage = isImageFile(file);
-
-      try {
-        // 模拟进度更新
-        setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, progress: 30 } : f));
-
-        if (isImage) {
-          const dataUrl = await readFileAsDataUrl(file);
-          setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, dataUrl, progress: 60 } : f));
-          
-          // 如果已登录且有当前会话，上传到服务器
-          if (token && currentSessionId) {
-            try {
-              const { uploadAttachment } = await import('../utils/attachments');
-              const attachment = await uploadAttachment(
-                token,
-                currentSessionId,
-                uploaded.id,
-                file.name,
-                file.type,
-                dataUrl
-              );
-              setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, attachmentId: attachment.id, loading: false, progress: 100 } : f));
-            } catch (error) {
-              console.error('[Chat] Failed to upload attachment:', error);
-              setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, loading: false, progress: 100 } : f));
-            }
-          } else {
-            setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, loading: false, progress: 100 } : f));
-          }
+          };
+          reader.readAsDataURL(file);
         } else {
-          // 对于代码文件和文本文件，读取为文本并直接使用（不上传到服务器）
-          const textContent = await readFileAsText(file);
-          setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, textContent, loading: false, progress: 100 } : f));
+          const reader = new FileReader();
+          reader.onload = () => {
+            setFiles((prev) =>
+              prev.map((f) =>
+                f.id === id ? { ...f, textContent: String(reader.result || ''), loading: false, progress: 100 } : f
+              )
+            );
+          };
+          reader.readAsText(file);
         }
-      } catch (error) {
-        console.error('[Chat] Failed to process file:', error);
-        setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, loading: false, progress: 0 } : f));
+      }
+      event.target.value = '';
+    },
+    [currentSessionId, token, setSessions]
+  );
+
+  const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const blob = item.getAsFile();
+        if (!blob) continue;
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        const reader = new FileReader();
+        reader.onload = () => {
+          setFiles((prev) => [
+            ...prev,
+            {
+              id,
+              name: `pasted-image-${Date.now()}.png`,
+              type: blob.type,
+              size: blob.size,
+              dataUrl: String(reader.result || ''),
+              loading: false,
+              progress: 100,
+            },
+          ]);
+        };
+        reader.readAsDataURL(blob);
       }
     }
-  };
-
-  const removeFile = useCallback((id: string) => {
-    setFiles((prev) => prev.filter((f) => f.id !== id));
   }, []);
 
-  // ==================== 消息操作 ====================
-
+  // Message actions
   const handleCopyMessage = useCallback(async (content: string) => {
-    try {
-      await copyToClipboard(content);
-      setSnackbar({ open: true, message: t('chat.copiedToClipboard') });
-    } catch (e) {
-      console.error('Failed to copy:', e);
-    }
+    await copyToClipboard(content).catch(() => {});
+    setSnackbar({ open: true, message: t('common.copied', '已复制') });
   }, [t]);
 
-  const handleShowMessageInfo = useCallback((message: ChatMessage) => {
-    setMessageInfo(message);
-    setMessageInfoOpen(true);
-  }, []);
-
   const handleDeleteMessage = useCallback(
-    async (messageIndex: number) => {
-      if (!currentSessionId || !token) return;
-      
-      // 只读模式下不允许删除消息
-      if (isReadOnly) {
-        return;
-      }
-      
-      const session = sessions.find(s => s.id === currentSessionId);
-      if (!session) return;
-      
-      const messages = [...session.messages];
-      const message = messages[messageIndex];
-      
-      // 不允许删除 AI 的回复消息
-      if (message.role === 'assistant') {
-        return;
-      }
-      
-      // 删除消息中的附件（如果有）
-      if (message.files && message.files.length > 0) {
-        const { deleteAttachment } = await import('../utils/attachments');
-        for (const file of message.files) {
-          if (file.attachmentId) {
-            try {
-              await deleteAttachment(token, file.attachmentId);
-            } catch (error) {
-              console.error('Failed to delete attachment:', error);
-            }
-          }
-        }
-      }
-      
-      messages.splice(messageIndex, 1);
-      await updateSession(currentSessionId, { messages });
+    async (index: number) => {
+      if (!currentSession || isReadOnly) return;
+      const next = currentSession.messages.filter((_, i) => i !== index);
+      await updateSession(currentSession.id, { messages: next });
     },
-    [currentSessionId, isReadOnly, sessions, updateSession, token]
+    [currentSession, isReadOnly, updateSession]
   );
+
+  const handleSaveEditedMessage = useCallback(async () => {
+    if (!currentSession || !editMessageState) return;
+    const next = currentSession.messages.map((m, i) =>
+      i === editMessageState.index ? { ...m, content: editMessageState.content } : m
+    );
+    await updateSession(currentSession.id, { messages: next });
+    setEditMessageState(null);
+  }, [currentSession, editMessageState, updateSession]);
 
   const handleResendMessage = useCallback(
-    async (message: ChatMessage, messageIndex: number) => {
-      if (!currentSession || !token) return;
-      
-      // 只读模式下不允许重发消息
-      if (isReadOnly) {
-        return;
-      }
-      
-      const session = sessions.find(s => s.id === currentSessionId);
-      if (!session) return;
-      
-      const messages = session.messages.slice(0, messageIndex);
-      await updateSession(currentSessionId, { messages });
+    async (message: ChatMessage, index: number) => {
+      if (!currentSession || isReadOnly) return;
+      const next = currentSession.messages.slice(0, index);
+      await updateSession(currentSession.id, { messages: next });
       setInput(message.content);
     },
-    [currentSession, currentSessionId, token, isReadOnly, sessions, updateSession]
+    [currentSession, isReadOnly, updateSession]
   );
-
-  // ==================== 上下文压缩 ====================
 
   const handleCompress = useCallback(async () => {
     if (!currentSession || !token) return;
     setCompressing(true);
     try {
-      const session = sessions.find(s => s.id === currentSessionId);
-      if (!session || session.messages.length < 4) return;
-
+      if (currentSession.messages.length < 4) return;
       const keepCount = 4;
-      const toCompress = session.messages.slice(0, -keepCount);
-      const toKeep = session.messages.slice(-keepCount);
-
+      const toCompress = currentSession.messages.slice(0, -keepCount);
+      const toKeep = currentSession.messages.slice(-keepCount);
       const compressedContent = toCompress
-        .filter(m => m.role !== 'system')
-        .map(m => `${m.role === 'user' ? '用户' : 'AI'}: ${m.content.substring(0, 500)}`)
+        .filter((m) => m.role !== 'system')
+        .map((m) => `${m.role === 'user' ? '用户' : 'AI'}: ${m.content.substring(0, 500)}`)
         .join('\n---\n');
 
       const summaryMessage: ChatMessage = {
@@ -1980,25 +442,14 @@ export function UserChatPage() {
         content: `以下是该对话前 ${toCompress.length} 条消息的摘要，供 AI 参考上下文（无需回应，仅作上下文提示）：\n\n${compressedContent}`,
         timestamp: Date.now(),
       };
-
-      const newMessages = [summaryMessage, ...toKeep];
-      await updateSession(currentSessionId, { messages: newMessages });
+      await updateSession(currentSession.id, { messages: [summaryMessage, ...toKeep] });
       setSnackbar({ open: true, message: t('chat.compressed', '上下文已压缩') });
     } catch (err) {
       console.error('Failed to compress:', err);
     } finally {
       setCompressing(false);
     }
-  }, [currentSession, currentSessionId, sessions, updateSession, token, t]);
-
-  // ==================== 队列管理 ====================
-
-  const handleAddToQueue = useCallback(() => {
-    if (!input.trim() && files.length === 0) return;
-    setMessageQueue((prev) => [...prev, { input, files }]);
-    setInput('');
-    setFiles([]);
-  }, [input, files]);
+  }, [currentSession, token, updateSession, t]);
 
   const handlePauseStream = useCallback(() => {
     if (abortController) {
@@ -2009,311 +460,247 @@ export function UserChatPage() {
     }
   }, [abortController]);
 
-  // 处理队列中的下一条消息
-  useEffect(() => {
-    if (!loading && messageQueue.length > 0 && currentSessionId) {
-      const nextMessage = messageQueue[0];
-      setMessageQueue((prev) => prev.slice(1));
-      
-      // 直接设置输入和文件
-      setInput(nextMessage.input);
-      setFiles(nextMessage.files);
-      
-      // 延迟发送，确保状态已更新
-      setTimeout(() => {
-        // 这里会在下一个渲染周期自动触发发送
-        // 因为 input 已经被设置，sendMessage 会检查并发送
-      }, 50);
-    }
-  }, [loading, messageQueue.length, currentSessionId]);
-
-  // ==================== 发送消息 ====================
-
-  const sendMessage = useCallback(async () => {
-    if ((!input.trim() && files.length === 0) || !currentSession || !token) return;
-
-    if (!currentSession.model) {
-      setError('请先选择一个模型');
-      return;
-    }
-
-    const modelExists = models.some((m) => m.id === currentSession.model);
-    if (!modelExists) {
-      setError(`模型 '${currentSession.model}' 不存在，请重新选择`);
-      return;
-    }
-
-    const userMessage: ChatMessage = {
-      role: 'user',
-      content: input.trim(),
-      timestamp: Date.now(),
-      files: files.length > 0 ? [...files] : undefined,
-    };
-
-    const filesForRequest = files.length > 0 ? [...files] : [];
-    const session = sessions.find((s) => s.id === currentSessionId)!;
-    const allMessages = [...session.messages, userMessage];
-
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id === currentSessionId) {
-          const updated = {
-            ...s,
-            messages: [...allMessages, { role: 'assistant' as const, content: '', timestamp: Date.now() }],
-            updatedAt: Date.now(),
-          };
-          if (s.messages.length === 0) {
-            updated.title = input.trim().substring(0, 30) + (input.trim().length > 30 ? '...' : '');
-          }
-          return updated;
-        }
-        return s;
-      })
-    );
-
+  const handleAddToQueue = useCallback(() => {
+    if (!input.trim() && files.length === 0) return;
+    setMessageQueue((prev) => [...prev, { input, files }]);
     setInput('');
     setFiles([]);
-    setLoading(true);
-    setIsUserNearBottom(true);
-    streamContentRef.current = '';
-    reasoningContentRef.current = '';
-    streamFinishedRef.current = false;
+  }, [input, files]);
 
-    // 创建 AbortController 用于超时控制和暂停
-    const controller = new AbortController();
-    setAbortController(controller);
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-    }, (session.timeout || DEFAULT_TIMEOUT) * 1000);
+  // Send message
+  const sendMessage = useCallback(
+    async (overrideInput?: string, overrideFiles?: UploadedFile[]) => {
+      const textToSend = overrideInput !== undefined ? overrideInput : input;
+      const filesToSend = overrideFiles !== undefined ? overrideFiles : files;
+      if ((!textToSend.trim() && filesToSend.length === 0) || !token) return;
 
-    try {
-      const historyMessages = session.messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      }));
+      let targetSession = currentSession;
+      if (!targetSession) {
+        const created = await createNewSession();
+        if (!created) return;
+        targetSession = created as ChatSession;
+        navigate(`/chat/session/${created.id}`, { replace: true });
+      }
 
-      let currentUserContent: string | Array<{ type: string; text?: string; image_url?: { url: string } }>;
+      const activeModelId = targetSession.model || models[0]?.id;
+      if (!activeModelId) {
+        setError('请先选择一个可用模型');
+        return;
+      }
 
-      if (filesForRequest.length > 0) {
-        const contentArray: Array<any> = [
-          { type: 'text', text: userMessage.content }
+      const userMessage: ChatMessage = {
+        role: 'user',
+        content: textToSend.trim(),
+        timestamp: Date.now(),
+        files: filesToSend.length > 0 ? [...filesToSend] : undefined,
+      };
+
+      const sessionId = targetSession.id;
+      const allMessages = [...(targetSession.messages || []), userMessage];
+
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== sessionId) return s;
+          const updated: any = {
+            ...s,
+            model: activeModelId,
+            messages: [
+              ...allMessages,
+              { role: 'assistant' as const, content: '', timestamp: Date.now(), _isStreaming: true },
+            ],
+            updatedAt: Date.now(),
+          };
+          if (s.messages.length === 0 && textToSend.trim()) {
+            updated.title = textToSend.trim().slice(0, 32) + (textToSend.trim().length > 32 ? '...' : '');
+          }
+          return updated;
+        })
+      );
+
+      if (overrideInput === undefined) setInput('');
+      if (overrideFiles === undefined) setFiles([]);
+      setError('');
+      setLoading(true);
+      setIsUserNearBottom(true);
+      streamContentRef.current = '';
+      reasoningContentRef.current = '';
+
+      const controller = new AbortController();
+      setAbortController(controller);
+      const timeoutSec = targetSession.timeout || DEFAULT_TIMEOUT;
+      const timeoutId = window.setTimeout(() => controller.abort(), timeoutSec * 1000);
+
+      try {
+        const historyMessages = (targetSession.messages || []).map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
+
+        let currentUserContent: any = userMessage.content;
+        if (filesToSend.length > 0) {
+          const contentArray: any[] = [{ type: 'text', text: userMessage.content }];
+          for (const f of filesToSend) {
+            if (f.dataUrl) {
+              contentArray.push({ type: 'image_url', image_url: { url: f.dataUrl } });
+            } else if (f.textContent) {
+              contentArray.push({
+                type: 'text',
+                text: `[文件: ${f.name}]\n\`\`\`\n${f.textContent}\n\`\`\``,
+              });
+            }
+          }
+          currentUserContent = contentArray;
+        }
+
+        const messagesToSend = [
+          { role: 'system', content: sessionParams.systemPrompt || DEFAULT_SYSTEM_PROMPT },
+          ...historyMessages,
+          { role: 'user' as const, content: currentUserContent },
         ];
 
-        // 添加图片
-        for (const f of filesForRequest) {
-          if (f.dataUrl && isImageFile(new File([], f.name, { type: f.type }))) {
-            contentArray.push({
-              type: 'image_url',
-              image_url: { url: f.dataUrl },
-            });
+        const sessionModel = models.find((m) => m.id === activeModelId);
+        if (sessionModel?.context_length) {
+          let totalTokens = estimateMessagesTokens(messagesToSend);
+          while (totalTokens > sessionModel.context_length * 0.9 && messagesToSend.length > 2) {
+            messagesToSend.splice(1, 1);
+            totalTokens = estimateMessagesTokens(messagesToSend);
           }
         }
 
-        // 添加代码/文本文件内容为文本
-        for (const f of filesForRequest) {
-          if (f.textContent && !f.dataUrl) {
-            // 为代码文件添加语言标记（���于渲染）
-            const ext = f.name.substring(f.name.lastIndexOf('.') + 1).toLowerCase();
-            const langMap: Record<string, string> = {
-              'js': 'javascript', 'ts': 'typescript', 'jsx': 'jsx', 'tsx': 'tsx',
-              'py': 'python', 'go': 'go', 'java': 'java', 'c': 'c', 'cpp': 'cpp',
-              'cs': 'csharp', 'rb': 'ruby', 'php': 'php', 'sh': 'bash',
-              'json': 'json', 'yaml': 'yaml', 'yml': 'yaml', 'xml': 'xml',
-              'html': 'html', 'css': 'css', 'sql': 'sql'
-            };
-            const language = langMap[ext] || ext;
-            
-            contentArray.push({
-              type: 'text',
-              text: `[文件: ${f.name}]\n\`\`\`${language}\n${f.textContent}\n\`\`\``
-            });
-          }
+        const body: Record<string, any> = {
+          model: activeModelId,
+          messages: messagesToSend,
+          stream: sessionParams.stream,
+          sessionId,
+          temperature: sessionParams.temperature,
+          top_p: sessionParams.topP,
+          max_tokens: sessionParams.maxTokens,
+          thinking: sessionParams.thinking,
+          enableBuiltinTools: sessionParams.enableBuiltinTools,
+        };
+        if (sessionParams.thinking) {
+          body.reasoningEffort = sessionParams.reasoningEffort;
         }
 
-        currentUserContent = contentArray;
-      } else {
-        currentUserContent = userMessage.content;
-      }
+        const response = await fetch('/api/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
 
-      let messagesToSend = [
-        { role: 'system', content: session.systemPrompt },
-        ...historyMessages,
-        { role: 'user' as const, content: currentUserContent },
-      ];
+        clearTimeout(timeoutId);
 
-      // 自动截断：如果总上下文超过模型限制，丢弃最早的非 system 消息
-      const sessionModel = models.find(m => m.id === session.model);
-      if (sessionModel?.context_length) {
-        let totalTokens = estimateMessagesTokens(messagesToSend);
-        while (totalTokens > sessionModel.context_length * 0.9 && messagesToSend.length > 2) {
-          const removed = messagesToSend.splice(1, 1);
-          totalTokens = estimateMessagesTokens(messagesToSend);
-          console.log(`[Auto-Truncate] Removed 1 message, new total: ~${totalTokens} tokens`);
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => ({}));
+          throw new Error(errorData.error?.message || `请求失败 (HTTP ${response.status})`);
         }
-      }
 
-      const body: Record<string, any> = {
-        model: session.model,
-        messages: messagesToSend,
-        stream: session.stream,
-        sessionId: currentSessionId,
-        thinking: session.thinking || false,
-      };
-      if (session.thinking) {
-        if (session.reasoningEffort) body.reasoningEffort = session.reasoningEffort;
-        if (session.thinkingBudgetTokens) body.thinkingBudgetTokens = session.thinkingBudgetTokens;
-      }
+        if (sessionParams.stream && response.body) {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          const toolCalls: ToolCall[] = [];
 
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error?.message || 'Failed to send message');
-      }
-
-      if (session.stream) {
-        const reader = response.body?.getReader();
-        const decoder = new TextDecoder();
-        let toolCalls: ToolCall[] = [];
-
-        const updateContent = () => {
-          setSessions((prev) =>
-            prev.map((s) => {
-              if (s.id === currentSessionId) {
+          const updateContent = () => {
+            setSessions((prev) =>
+              prev.map((s) => {
+                if (s.id !== sessionId) return s;
                 const messages = [...s.messages];
                 const lastIndex = messages.length - 1;
                 if (messages[lastIndex]) {
                   const msg: any = { ...messages[lastIndex] };
                   msg.content = streamContentRef.current;
-                  if (toolCalls.length > 0) {
-                    msg.toolCalls = [...toolCalls];
-                  }
-                  if (reasoningContentRef.current) {
-                    msg.reasoning_content = reasoningContentRef.current;
-                  }
+                  if (toolCalls.length > 0) msg.toolCalls = [...toolCalls];
+                  if (reasoningContentRef.current) msg.reasoning_content = reasoningContentRef.current;
                   messages[lastIndex] = msg;
                 }
                 return { ...s, messages };
-              }
-              return s;
-            })
-          );
-        };
+              })
+            );
+          };
 
-        const throttledUpdate = () => {
-          if (streamUpdateTimeoutRef.current === null) {
-            streamUpdateTimeoutRef.current = window.setTimeout(() => {
-              updateContent();
-              streamUpdateTimeoutRef.current = null;
-            }, 30);
-          }
-        };
+          const throttledUpdate = () => {
+            if (streamUpdateTimeoutRef.current === null) {
+              streamUpdateTimeoutRef.current = window.setTimeout(() => {
+                updateContent();
+                streamUpdateTimeoutRef.current = null;
+              }, 30);
+            }
+          };
 
-        if (reader) {
           let buffer = '';
-
-
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
-
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
             buffer = lines.pop() || '';
 
             for (const line of lines) {
-              if (line.startsWith('data: ')) {
-                const data = line.slice(6);
-                if (data === '[DONE]') {
-                  streamFinishedRef.current = true;
-                  continue;
+              if (!line.startsWith('data: ')) continue;
+              const data = line.slice(6);
+              if (data === '[DONE]') continue;
+
+              try {
+                const parsed = JSON.parse(data);
+                const delta = parsed.choices?.[0]?.delta;
+                if (!delta) continue;
+
+                if (delta.reasoning_content) {
+                  reasoningContentRef.current += delta.reasoning_content;
+                  throttledUpdate();
                 }
-
-                try {
-                  const parsed = JSON.parse(data);
-                  const choice = parsed.choices?.[0];
-                  const delta = choice?.delta;
-
-                  // 检测流是否结束（某些实现通过 finish_reason 标记）
-                  if (choice?.finish_reason) {
-                    streamFinishedRef.current = true;
-                  }
-
-                  // 处理推理内容（reasoning_content）
-                  const reasoningContent = delta?.reasoning_content;
-                  if (reasoningContent) {
-                    reasoningContentRef.current += reasoningContent;
-                    throttledUpdate();
-                  }
-
-                  // 处理文本内容
-                  const content = delta?.content || '';
-                  if (content) {
-                    streamContentRef.current += content;
-                    throttledUpdate();
-                  }
-
-                  // 处理工具调用（按 index 聚合，流式块中 id 只出现在第一块）
-                  if (delta?.tool_calls) {
-                    for (const tc of delta.tool_calls) {
-                      const idx = tc.index ?? toolCalls.length;
-                      let existing = toolCalls.find((t) => t._idx === idx);
-                      // 跨轮次匹配：按 idx 没找到时，按名称匹配未完成的条目（follow-up 重新发出）
-                      if (!existing && tc.function?.name) {
-                        existing = toolCalls.find((t) => t.name === tc.function.name && !t.status);
-                      }
-                      if (existing) {
-                        if (tc.function?.arguments) {
-                          existing.arguments += tc.function.arguments;
-                        }
-                        if (tc.function?.name) existing.name = tc.function.name;
-                        if (tc.id) existing.id = tc.id;
-                      } else {
-                        toolCalls.push({
-                          id: tc.id || `tc_${idx}`,
-                          name: tc.function?.name || '',
-                          arguments: tc.function?.arguments || '',
-                          _idx: idx,
-                        });
-                      }
+                if (delta.content) {
+                  streamContentRef.current += delta.content;
+                  throttledUpdate();
+                }
+                if (delta.tool_calls) {
+                  for (const tc of delta.tool_calls) {
+                    const idx = tc.index ?? toolCalls.length;
+                    let existing = toolCalls.find((item) => item._idx === idx);
+                    if (!existing && tc.function?.name) {
+                      existing = toolCalls.find((item) => item.name === tc.function.name && !item.status);
                     }
-                    throttledUpdate();
-                  }
-
-                  // 处理工具执行进度（由服务端在工具执行期间发送）
-                  if ((delta as any)?.tool_progress) {
-                    const tp = (delta as any).tool_progress;
-                    const existing = toolCalls.find((t) => t.id === tp.tool_call_id);
                     if (existing) {
-                      existing.status = tp.status;
-                      if (tp.status === 'completed' && tp.result !== undefined) {
-                        existing.result = tp.result;
-                      }
+                      if (tc.function?.arguments) existing.arguments += tc.function.arguments;
+                      if (tc.function?.name) existing.name = tc.function.name;
+                      if (tc.id) existing.id = tc.id;
                     } else {
                       toolCalls.push({
-                        id: tp.tool_call_id,
-                        name: tp.name || '',
-                        arguments: '',
-                        status: tp.status,
-                        result: tp.status === 'completed' ? tp.result : undefined,
-                        _idx: toolCalls.length,
+                        id: tc.id || `tc_${idx}`,
+                        name: tc.function?.name || '',
+                        arguments: tc.function?.arguments || '',
+                        _idx: idx,
                       });
                     }
-                    throttledUpdate();
                   }
-                } catch {
-                  // Ignore parse errors
+                  throttledUpdate();
                 }
+                if ((delta as any).tool_progress) {
+                  const tp = (delta as any).tool_progress;
+                  const existing = toolCalls.find((item) => item.id === tp.tool_call_id);
+                  if (existing) {
+                    existing.status = tp.status;
+                    if (tp.status === 'completed' && tp.result !== undefined) {
+                      existing.result = tp.result;
+                    }
+                  } else {
+                    toolCalls.push({
+                      id: tp.tool_call_id,
+                      name: tp.name || '',
+                      arguments: '',
+                      status: tp.status,
+                      result: tp.status === 'completed' ? tp.result : undefined,
+                      _idx: toolCalls.length,
+                    });
+                  }
+                  throttledUpdate();
+                }
+              } catch {
+                // ignore malformed chunk
               }
             }
           }
@@ -2323,1467 +710,688 @@ export function UserChatPage() {
             streamUpdateTimeoutRef.current = null;
           }
 
-          // 最终更新，包含推理内容、工具调用和模型信息
-          let finalMessages = await new Promise<any[]>((resolve) => {
+          const finalMessages = await new Promise<any[]>((resolve) => {
             setSessions((prev) => {
-              const target = prev.find(s => s.id === currentSessionId);
-              if (!target) return prev;
+              const target = prev.find((s) => s.id === sessionId);
+              if (!target) {
+                resolve([]);
+                return prev;
+              }
               const messages = [...target.messages];
               const lastIndex = messages.length - 1;
               if (messages[lastIndex]) {
-                const msg: any = { ...messages[lastIndex] };
-                msg.content = streamContentRef.current;
-                msg.toolCalls = toolCalls.length > 0 ? toolCalls : undefined;
-                msg.model = session.model;
-                if (reasoningContentRef.current) {
-                  msg.reasoning_content = reasoningContentRef.current;
-                }
-                msg._isStreaming = undefined;
-                messages[lastIndex] = msg;
+                messages[lastIndex] = {
+                  ...messages[lastIndex],
+                  content: streamContentRef.current,
+                  toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
+                  model: activeModelId,
+                  reasoning_content: reasoningContentRef.current || undefined,
+                  _isStreaming: undefined,
+                };
               }
               resolve(messages);
-              return prev.map((s) =>
-                s.id === currentSessionId ? { ...s, messages } : s
-              );
+              return prev.map((s) => (s.id === sessionId ? { ...s, messages } : s));
             });
           });
 
-          // 终端工具由服务器端执行，前端无需处理
-
-          // 同步到服务器
-          updateSession(currentSessionId, { messages: finalMessages }).catch(err => {
-            console.error('Failed to sync session:', err);
-          });
-
-          // 刷新 fileTree（AI 可能通过 file_write / edit_file 创建了文件）
-          loadSessionFromServer(currentSessionId).then(data => {
+          if (finalMessages.length > 0) {
+            updateSession(sessionId, { messages: finalMessages }).catch(() => {});
+          }
+          loadSessionFromServer(sessionId).then((data) => {
             if (data?.fileTree && data.fileTree.length > 0) {
-              setSessions(prev => prev.map(s =>
-                s.id === currentSessionId ? { ...s, fileTree: data.fileTree } : s
-              ));
+              setSessions((prev) =>
+                prev.map((s) => (s.id === sessionId ? { ...s, fileTree: data.fileTree } : s))
+              );
             }
           });
+        } else {
+          const data = await response.json();
+          const assistantMessage = data.choices?.[0]?.message || {};
+          const nonStreamMessages = await new Promise<any[]>((resolve) => {
+            setSessions((prev) => {
+              const target = prev.find((s) => s.id === sessionId);
+              if (!target) {
+                resolve([]);
+                return prev;
+              }
+              const messages = [...target.messages];
+              const lastIndex = messages.length - 1;
+              if (messages[lastIndex]) {
+                messages[lastIndex] = {
+                  ...messages[lastIndex],
+                  content: assistantMessage.content || '',
+                  toolCalls: assistantMessage.tool_calls?.map((tc: any) => ({
+                    id: tc.id,
+                    name: tc.function?.name || '',
+                    arguments: tc.function?.arguments || '',
+                  })),
+                  model: activeModelId,
+                  usage: data.usage,
+                  reasoning_content: assistantMessage.reasoning_content,
+                  _isStreaming: undefined,
+                };
+              }
+              resolve(messages);
+              return prev.map((s) =>
+                s.id === sessionId ? { ...s, messages, updatedAt: Date.now() } : s
+              );
+            });
+          });
+          if (nonStreamMessages.length > 0) {
+            updateSession(sessionId, { messages: nonStreamMessages }).catch(() => {});
+          }
         }
-      } else {
-        const data = await response.json();
-        const assistantMessage = data.choices?.[0]?.message || {};
-        const assistantContent = assistantMessage.content || '';
-        const toolCalls = assistantMessage.tool_calls?.map((tc: any) => ({
-          id: tc.id,
-          name: tc.function?.name || '',
-          arguments: tc.function?.arguments || '',
-        }));
+      } catch (err: any) {
+        clearTimeout(timeoutId);
+        const errorMessage =
+          err.name === 'AbortError'
+            ? userCancelledRef.current
+              ? t('chat.cancelled', '用户取消了响应')
+              : `请求超时（${timeoutSec}秒）`
+            : err.message || 'Failed to send message';
 
-        const nonStreamMessages = await new Promise<any[]>((resolve) => {
+        const errorMessages = await new Promise<any[]>((resolve) => {
           setSessions((prev) => {
-            const target = prev.find(s => s.id === currentSessionId);
-            if (!target) return prev;
-            const messages = [...target.messages];
-            const lastIndex = messages.length - 1;
-            const msg: any = { ...messages[lastIndex] };
-            msg.content = assistantContent;
-            msg.toolCalls = toolCalls;
-            msg.model = session.model;
-            msg.usage = data.usage;
-            if (assistantMessage.reasoning_content) {
-              msg.reasoning_content = assistantMessage.reasoning_content;
+            const target = prev.find((s) => s.id === sessionId);
+            if (!target) {
+              resolve([]);
+              return prev;
             }
-            msg._isStreaming = undefined;
-            messages[lastIndex] = msg;
+            const messages = [...target.messages];
+            if (messages.length > 0 && messages[messages.length - 1].role === 'assistant') {
+              messages[messages.length - 1] = {
+                ...messages[messages.length - 1],
+                content: `❌ **错误**: ${errorMessage}`,
+                _isStreaming: undefined,
+              };
+            }
             resolve(messages);
-            return prev.map((s) =>
-              s.id === currentSessionId ? { ...s, messages, updatedAt: Date.now() } : s
-            );
+            return prev.map((s) => (s.id === sessionId ? { ...s, messages } : s));
           });
         });
 
-        // 同步到服务器
-        updateSession(currentSessionId, { messages: nonStreamMessages }).catch(err => {
-          console.error('Failed to sync session:', err);
-        });
-
-        // 刷新 fileTree（AI 可能通过工具创建了文件）
-        loadSessionFromServer(currentSessionId).then(data => {
-          if (data?.fileTree && data.fileTree.length > 0) {
-            setSessions(prev => prev.map(s =>
-              s.id === currentSessionId ? { ...s, fileTree: data.fileTree } : s
-            ));
-          }
-        });
+        if (errorMessages.length > 0) {
+          updateSession(sessionId, { messages: errorMessages }).catch(() => {});
+        }
+      } finally {
+        setLoading(false);
+        setAbortController(null);
+        userCancelledRef.current = false;
       }
-    } catch (err: any) {
-      clearTimeout(timeoutId);
-      console.error('Chat error:', err);
+    },
+    [
+      input,
+      files,
+      token,
+      currentSession,
+      models,
+      sessionParams,
+      createNewSession,
+      navigate,
+      setSessions,
+      updateSession,
+      loadSessionFromServer,
+      t,
+    ]
+  );
 
-      // 错误处理：作为AI消息显示而不是弹窗
-      const errorMessage = err.name === 'AbortError'
-        ? userCancelledRef.current
-          ? t('chat.cancelled', '用户取消了响应')
-          : `请求超时（${session.timeout || DEFAULT_TIMEOUT}秒）`
-        : (err.message || 'Failed to send message');
-
-      // 将错误作为AI消息添加到会话中并同步服务器
-      const errorMessages = await new Promise<any[]>((resolve) => {
-        setSessions((prev) => {
-          const target = prev.find(s => s.id === currentSessionId);
-          if (!target) return prev;
-          const messages = [...target.messages];
-          if (messages.length > 0 && messages[messages.length - 1].role === 'assistant') {
-            messages[messages.length - 1] = {
-              ...messages[messages.length - 1],
-              content: `❌ **错误**: ${errorMessage}`,
-              _isStreaming: undefined,
-            };
-          }
-          resolve(messages);
-          return prev.map((s) =>
-            s.id === currentSessionId ? { ...s, messages } : s
-          );
-        });
-      });
-
-      updateSession(currentSessionId!, { messages: errorMessages }).catch(err => {
-        console.error('Failed to sync error session:', err);
-      });
-    } finally {
-      setLoading(false);
-      setAbortController(null);
-      streamFinishedRef.current = true;
-      userCancelledRef.current = false;
+  // Dequeue queued message when idle
+  useEffect(() => {
+    if (!loading && messageQueue.length > 0 && currentSessionId) {
+      const next = messageQueue[0];
+      setMessageQueue((prev) => prev.slice(1));
+      sendMessage(next.input, next.files);
     }
-  }, [input, files, currentSession, currentSessionId, token, models, sessions, messageQueue.length]);
+  }, [loading, messageQueue, currentSessionId, sendMessage]);
 
-  const handleKeyPress = useCallback(
+  const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        sendMessage();
+        if (loading) {
+          handleAddToQueue();
+        } else {
+          sendMessage();
+        }
       }
     },
-    [sendMessage]
+    [loading, handleAddToQueue, sendMessage]
   );
 
-  const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-
-    const filePromises: Promise<void>[] = [];
-    for (const item of items) {
-      if (item.kind === 'file') {
-        e.preventDefault();
-        const file = item.getAsFile();
-        if (!file) continue;
-        if (!isSupportedFileType(file)) continue;
-
-        // ZIP file handling in paste
-        if (isZipFile(file)) {
-          const zipId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-          setFiles((prev) => [...prev, {
-            id: zipId,
-            name: file.name,
-            type: file.type,
-            size: file.size,
-            loading: true,
-            progress: 0,
-          }]);
-          try {
-            const base64 = await readFileAsBase64(file);
-            const tok = localStorage.getItem('token');
-            if (tok && currentSessionId) {
-              const res = await fetch(`/api/session/${currentSessionId}/files/upload-zip`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-                body: JSON.stringify({ zipBase64: base64 }),
-              });
-              const data = await res.json();
-              if (data.fileTree) {
-                setSessions((prev) =>
-                  prev.map((s) =>
-                    s.id === currentSessionId ? { ...s, fileTree: data.fileTree } : s
-                  )
-                );
-              }
-            }
-          } catch (e: any) {
-            console.error('[Chat] Paste zip extraction failed:', e);
-          }
-          setFiles((prev) => prev.filter(f => f.id !== zipId));
-          continue;
-        }
-
-        const maxSize = isImageFile(file) ? MAX_FILE_SIZE_IMAGE : MAX_FILE_SIZE_TEXT;
-        if (file.size > maxSize) continue;
-
-        const uploaded: UploadedFile = {
-          id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-          name: file.name,
-          type: file.type,
-          size: file.size,
-          loading: true,
-          progress: 0,
-        };
-
-        setFiles((prev) => [...prev, uploaded]);
-
-        const process = async () => {
-          try {
-            setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, progress: 30 } : f));
-            if (isImageFile(file)) {
-              const dataUrl = await readFileAsDataUrl(file);
-              setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, dataUrl, progress: 60 } : f));
-              if (token && currentSessionId) {
-                try {
-                  const { uploadAttachment } = await import('../utils/attachments');
-                  const attachment = await uploadAttachment(token, currentSessionId, uploaded.id, file.name, file.type, dataUrl);
-                  setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, attachmentId: attachment.id, loading: false, progress: 100 } : f));
-                } catch {
-                  setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, loading: false, progress: 100 } : f));
-                }
-              } else {
-                setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, loading: false, progress: 100 } : f));
-              }
-            } else {
-              const textContent = await readFileAsText(file);
-              setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, textContent, loading: false, progress: 100 } : f));
-            }
-          } catch {
-            setFiles((prev) => prev.map(f => f.id === uploaded.id ? { ...f, loading: false, progress: 0 } : f));
-          }
-        };
-        filePromises.push(process());
-      }
-    }
-    await Promise.all(filePromises);
-  }, [token, currentSessionId]);
-
-  // ==================== 渲染侧边栏 ====================
-
-  const drawerContent = (
-    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
-        <Button
-          fullWidth
-          variant="contained"
-          startIcon={<Plus size={18} />}
-          onClick={handleCreateNewSession}
-          sx={{
-            borderRadius: '12px',
-            py: 1.25,
-            textTransform: 'none',
-            fontWeight: 500,
-          }}
-        >
-          {t('chat.newSession', '新对话')}
-        </Button>
-      </Box>
-
-      <List sx={{ flex: 1, overflowY: 'auto', py: 1, px: 1 }}>
-        {sessions.map((session) => (
-          <ListItem
-            key={session.id}
-            disablePadding
-            secondaryAction={
-              <Box sx={{ display: 'flex', gap: 0.5 }}>
-                <IconButton
-                  edge="end"
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedSessionId(session.id);
-                    setMenuAnchor(e.currentTarget);
-                  }}
-                  sx={{ opacity: 0.6 }}
-                >
-                  <MoreVertical size={16} />
-                </IconButton>
-                <IconButton
-                  edge="end"
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (confirm(t('chat.confirmDelete', '确定要删除这个对话吗？'))) {
-                      handleDeleteSession(session.id);
-                    }
-                  }}
-                  sx={{ opacity: 0.6, color: 'error.main' }}
-                >
-                  <Trash2 size={16} />
-                </IconButton>
-              </Box>
-            }
-            sx={{ mb: 0.5 }}
-          >
-            <ListItemButton
-              selected={currentSessionId === session.id}
-              onClick={() => {
-                setCurrentSessionId(session.id);
-                navigate(`/chat/session/${session.id}`, { replace: true });
-                setMobileDrawerOpen(false);
-              }}
-              sx={{
-                borderRadius: '12px',
-                pr: 7, // 为右侧按钮留出空间
-                '&.Mui-selected': {
-                  bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-                },
-              }}
-            >
-              <ListItemText
-                primary={session.title}
-                secondary={`${session.messages.length} 条消息`}
-                primaryTypographyProps={{
-                  noWrap: true,
-                  fontWeight: currentSessionId === session.id ? 600 : 400,
-                  fontSize: '0.9375rem',
-                }}
-                secondaryTypographyProps={{
-                  noWrap: true,
-                  fontSize: '0.75rem',
-                }}
-              />
-            </ListItemButton>
-          </ListItem>
-        ))}
-      </List>
-    </Box>
+  const currentModelObj = useMemo(
+    () => models.find((m) => m.id === currentSession?.model) || models[0],
+    [models, currentSession?.model]
   );
 
-  // ==================== 主渲染 ====================
+  const hasFileTree = Boolean(
+    currentSession && (currentSession as any).fileTree && (currentSession as any).fileTree.length > 0
+  );
 
   return (
     <>
       <GlobalStyles
         styles={{
-          '@keyframes msg-slide-up': {
-            from: { opacity: 0, transform: 'translateY(12px)' },
-            to: { opacity: 1, transform: 'translateY(0)' },
-          },
-          '@keyframes shimmer': {
-            '0%': { backgroundPosition: '-200% 0' },
-            '100%': { backgroundPosition: '200% 0' },
-          },
-          '@keyframes float': {
-            '0%, 100%': { transform: 'translateY(0px) rotate(0deg)' },
-            '50%': { transform: 'translateY(-16px) rotate(3deg)' },
-          },
-          '@keyframes float-delayed': {
-            '0%, 100%': { transform: 'translateY(0px) rotate(0deg)' },
-            '50%': { transform: 'translateY(-20px) rotate(-4deg)' },
-          },
-          '@keyframes glow-pulse': {
-            '0%, 100%': { opacity: 0.4 },
-            '50%': { opacity: 0.8 },
-          },
-          // Custom scrollbar for message container
-          '#messages-container::-webkit-scrollbar': {
-            width: '6px',
-          },
-          '#messages-container::-webkit-scrollbar-track': {
-            background: 'transparent',
-          },
-          '#messages-container::-webkit-scrollbar-thumb': {
-            background: theme.palette.mode === 'dark'
-              ? 'rgba(255,255,255,0.12)'
-              : 'rgba(0,0,0,0.12)',
-            borderRadius: '3px',
-          },
-          '#messages-container::-webkit-scrollbar-thumb:hover': {
-            background: theme.palette.mode === 'dark'
-              ? 'rgba(255,255,255,0.2)'
-              : 'rgba(0,0,0,0.2)',
-          },
-          // highlight.js theme switching
-          ...(theme.palette.mode === 'light' ? {
-            '.hljs': { color: '#24292e', background: 'transparent' },
-            '.hljs-comment,.hljs-quote': { color: '#6a737d' },
-            '.hljs-keyword,.hljs-selector-tag,.hljs-subst': { color: '#d73a49' },
-            '.hljs-number,.hljs-literal,.hljs-variable,.hljs-template-variable,.hljs-tag .hljs-attr': { color: '#005cc5' },
-            '.hljs-string,.hljs-doctag': { color: '#032f62' },
-            '.hljs-title,.hljs-section,.hljs-selector-id': { color: '#6f42c1' },
-            '.hljs-type,.hljs-class .hljs-title': { color: '#005cc5' },
-            '.hljs-tag,.hljs-name,.hljs-attribute': { color: '#22863a' },
-            '.hljs-regexp,.hljs-link': { color: '#032f62' },
-            '.hljs-symbol,.hljs-bullet': { color: '#005cc5' },
-            '.hljs-built_in,.hljs-builtin-name': { color: '#e36209' },
-            '.hljs-meta': { color: '#005cc5' },
-            '.hljs-deletion': { background: '#ffeef0' },
-            '.hljs-addition': { background: '#f0fff4' },
-          } : {
-            '.hljs': { background: 'transparent' },
-          }),
+          ...(theme.palette.mode === 'light'
+            ? {
+                '.hljs': { color: '#24292e', background: 'transparent' },
+              }
+            : {
+                '.hljs': { background: 'transparent' },
+              }),
         }}
       />
+
       <Box
         sx={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
           display: 'flex',
-          overflow: 'hidden',
-          pt: '64px',
-          boxSizing: 'border-box',
-          background: theme.palette.mode === 'dark'
-            ? 'radial-gradient(ellipse 80% 60% at 15% 40%, rgba(59,130,246,0.12) 0%, rgba(30,64,175,0.06) 40%, rgba(0,0,0,0.95) 100%)'
-            : 'radial-gradient(ellipse 80% 60% at 15% 40%, rgba(59,130,246,0.06) 0%, rgba(30,64,175,0.03) 40%, rgba(248,250,252,1) 100%)',
-          backdropFilter: 'blur(2px)',
-          zIndex: 1,
-          '&::before': {
-            content: '""',
-            position: 'absolute',
-            inset: 0,
-            opacity: theme.palette.mode === 'dark' ? 0.03 : 0.015,
-            backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E")`,
-            backgroundRepeat: 'repeat',
-            backgroundSize: '128px 128px',
-            pointerEvents: 'none',
-          },
-        }}
-    >
-      {/* 聊天区域 - 悬浮卡片 */}
-      <Box
-        sx={{
           flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
+          minHeight: 0,
+          width: '100%',
           overflow: 'hidden',
-          minWidth: 0,
-          position: 'relative',
-          m: 2,
-          borderRadius: '20px',
-          bgcolor: 'background.paper',
-          boxShadow: theme.palette.mode === 'dark' 
-            ? '0 20px 60px rgba(0, 0, 0, 0.8)' 
-            : '0 20px 60px rgba(0, 0, 0, 0.15)',
-          border: 1,
-          borderColor: theme.palette.mode === 'dark'
-            ? 'rgba(255,255,255,0.08)'
-            : 'rgba(0,0,0,0.08)',
-          overflow: 'hidden',
+          bgcolor: theme.palette.background.default,
         }}
       >
-        {/* 消息区域 - 可滚动 */}
+        {/* Main Chat Area */}
         <Box
-          id="messages-container"
-          ref={messageContainerRef}
           sx={{
             flex: 1,
-            overflowY: 'auto',
-            overflowX: 'hidden',
-            pt: 2,
-            pb: currentSession ? '160px' : 2, // 有对话时为底部固定输入框留出空间
-            bgcolor: theme.palette.mode === 'dark' 
-              ? 'rgba(0, 0, 0, 0.3)' 
-              : 'rgba(255, 255, 255, 0.5)',
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+            minHeight: 0,
+            position: 'relative',
           }}
         >
-          {!currentSession ? (
-            <Box
-              sx={{
-                minHeight: '100%',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                textAlign: 'center',
-                px: 3,
-              }}
-            >
-              <Avatar
-                sx={{
-                  width: 72,
-                  height: 72,
-                  bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)',
-                  mb: 3,
-                }}
-              >
-                <MessageSquare size={32} />
-              </Avatar>
-              <Typography variant="h5" sx={{ fontWeight: 600, mb: 1.5 }}>
-                {t('chat.welcome', '开始新对话')}
+          {/* Compact Chat Sub-header */}
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1.5,
+              px: { xs: 1.5, sm: 3 },
+              py: 1.25,
+              borderBottom: `1px solid ${theme.palette.outlineVariant}`,
+              bgcolor: theme.palette.surfaceContainerLow,
+              flexShrink: 0,
+            }}
+          >
+            <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+              <Sparkles size={18} color={theme.palette.primary.main} />
+              <Typography variant="subtitle1" noWrap sx={{ fontWeight: 600 }}>
+                {currentSession?.title || t('chat.newSession', '新对话')}
               </Typography>
-              <Typography variant="body1" color="text.secondary" sx={{ mb: 4, maxWidth: 400 }}>
-                {t('chat.welcomeDesc', '点击按钮创建新对话，开始与 AI 交流')}
-              </Typography>
+              {currentSession?.isPublic && (
+                <Chip
+                  size="small"
+                  icon={<Globe2 size={12} />}
+                  label={isReadOnly ? '只读公开' : '公开'}
+                  variant="outlined"
+                />
+              )}
+            </Stack>
+
+            <Stack direction="row" spacing={1} alignItems="center">
               <Button
-                variant="contained"
-                size="large"
-                startIcon={<Plus size={20} />}
+                size="small"
+                variant="outlined"
+                startIcon={<Plus size={15} />}
                 onClick={handleCreateNewSession}
-                sx={{ borderRadius: '12px', px: 4, py: 1.25, textTransform: 'none' }}
               >
                 {t('chat.newSession', '新对话')}
               </Button>
-            </Box>
-          ) : (
-            <Box sx={{ maxWidth: 800, mx: 'auto', width: '100%', pb: 2 }}>
-              {/* 上下文预警 */}
-              {(() => {
-                const sessionModel = models.find(m => m.id === currentSession?.model);
-                return (
-                  <ContextWarningBar
-                    messages={currentSession.messages}
-                    contextLength={sessionModel?.context_length}
-                    onCompress={handleCompress}
-                    compressing={compressing}
-                  />
-                );
-              })()}
-              {currentSession.messages.map((message, index) => (
-                <MessageBubble
-                  key={`${message.timestamp}-${index}`}
-                  message={message}
-                  index={index}
-                  isLoading={loading}
-                  isLastMessage={index === currentSession.messages.length - 1}
-                  isReadOnly={isReadOnly}
-                  onCopy={() => handleCopyMessage(message.content)}
-                  onDelete={() => handleDeleteMessage(index)}
-                  onEdit={() => {
-                    // TODO: 实现编辑功能
-                  }}
-                  onResend={() => handleResendMessage(message, index)}
-                  onImagePreview={(url) => {
-                    setPreviewImageUrl(url);
-                    setImagePreviewOpen(true);
-                  }}
-                  onInfo={() => handleShowMessageInfo(message)}
-                />
-              ))}
-              <div ref={messagesEndRef} />
-            </Box>
-          )}
-        </Box>
-
-        {/* 滚动按钮 */}
-        {currentSession && currentSession.messages.length > 5 && (
-          <Box
-            sx={{
-              position: 'absolute',
-              right: 16,
-              bottom: currentSession ? 160 : 40,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 1,
-              zIndex: 5,
-            }}
-          >
-            <Fab
-              size="small"
-              onClick={() => {
-                const container = document.getElementById('messages-container');
-                if (container) {
-                  container.scrollTo({ top: 0, behavior: 'smooth' });
-                }
-              }}
-              sx={{
-                bgcolor: 'background.paper',
-                color: 'text.primary',
-                boxShadow: 2,
-                '&:hover': { 
-                  bgcolor: 'action.hover',
-                  color: 'text.primary',
-                },
-              }}
-            >
-              <ChevronUp size={20} />
-            </Fab>
-            <Fab
-              size="small"
-              onClick={() => scrollToBottom('smooth')}
-              sx={{
-                bgcolor: 'background.paper',
-                color: 'text.primary',
-                boxShadow: 2,
-                '&:hover': { 
-                  bgcolor: 'action.hover',
-                  color: 'text.primary',
-                },
-              }}
-            >
-              <ChevronDown size={20} />
-            </Fab>
-          </Box>
-        )}
-
-        {/* 错误提示 */}
-        {error && (
-          <Alert
-            severity="error"
-            onClose={() => setError('')}
-            sx={{
-              position: 'absolute',
-              bottom: currentSession ? 140 : 20,
-              left: 16,
-              right: 16,
-              maxWidth: 800,
-              mx: 'auto',
-              borderRadius: '12px',
-              zIndex: 10,
-            }}
-          >
-            {error}
-          </Alert>
-        )}
-
-        {/* 固定在底部的输入区域 */}
-        {currentSession && (
-          <Box
-            sx={{
-              position: 'absolute',
-              bottom: 0,
-              left: 0,
-              right: 0,
-              background: `linear-gradient(to top, ${theme.palette.mode === 'dark' ? 'rgba(0,0,0,0.8), rgba(0,0,0,0.4), transparent' : 'rgba(255,255,255,0.9), rgba(255,255,255,0.5), transparent'})`,
-              borderTop: 1,
-              borderColor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
-              p: 2,
-              zIndex: 5,
-              backdropFilter: 'blur(10px)',
-            }}
-          >
-            {/* 附件预览 */}
-            {isReadOnly ? (
-          <Box
-            sx={{
-              maxWidth: 800,
-              mx: 'auto',
-              bgcolor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)',
-              borderRadius: '24px',
-              p: 3,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 1,
-            }}
-          >
-            <Lock size={20} sx={{ color: 'text.secondary' }} />
-            <Typography variant="body2" color="text.secondary">
-              {currentSession?.isPublic 
-                ? t('chat.readOnlyPublic', '只读模式（公开会话）') 
-                : t('chat.readOnly', '只读模式')}
-            </Typography>
-          </Box>
-        ) : (
-          <>
-            {/* 文件预览 */}
-            {files.length > 0 && (
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1.5, maxWidth: 800, mx: 'auto' }}>
-                {files.map((file) => (
-                  <Box key={file.id} sx={{ position: 'relative' }}>
-                    {file.type.startsWith('image/') && file.dataUrl ? (
-                      <>
-                        <Box
-                          component="img"
-                          src={file.dataUrl}
-                          alt={file.name}
-                          sx={{
-                            width: 64,
-                            height: 64,
-                            objectFit: 'cover',
-                            borderRadius: '8px',
-                            opacity: file.loading ? 0.5 : 1,
-                          }}
-                        />
-                        {/* 进度条 */}
-                        {file.loading && (
-                          <Box
-                            sx={{
-                              position: 'absolute',
-                              bottom: 0,
-                              left: 0,
-                              right: 0,
-                              height: 4,
-                              bgcolor: 'rgba(0,0,0,0.1)',
-                              borderRadius: '0 0 8px 8px',
-                            }}
-                          >
-                            <Box
-                              sx={{
-                                height: '100%',
-                                width: `${file.progress || 0}%`,
-                                bgcolor: 'primary.main',
-                                borderRadius: '0 0 8px 8px',
-                                transition: 'width 0.3s',
-                              }}
-                            />
-                          </Box>
-                        )}
-                        {/* 加载中图标 */}
-                        {file.loading && (
-                          <Box
-                            sx={{
-                              position: 'absolute',
-                              top: '50%',
-                              left: '50%',
-                              transform: 'translate(-50%, -50%)',
-                            }}
-                          >
-                            <CircularProgress size={20} />
-                          </Box>
-                        )}
-                        <IconButton
-                          size="small"
-                          onClick={() => removeFile(file.id)}
-                          sx={{
-                            position: 'absolute',
-                            top: -8,
-                            right: -8,
-                            bgcolor: 'error.main',
-                            color: 'white',
-                            width: 20,
-                            height: 20,
-                            '&:hover': { bgcolor: 'error.dark' },
-                          }}
-                        >
-                          <X size={12} />
-                        </IconButton>
-                      </>
-                    ) : (
-                      <Chip
-                        label={file.loading ? `${file.name} (${file.progress || 0}%)` : file.name}
-                        onDelete={() => removeFile(file.id)}
-                        size="small"
-                        icon={file.loading ? <CircularProgress size={14} /> : <Paperclip size={14} />}
-                      />
-                    )}
-                  </Box>
-                ))}
-        </Box>
-      )}
-
-            {/* 输入框容器 */}
-            <Box
-              sx={{
-                maxWidth: 800,
-                mx: 'auto',
-                bgcolor: 'transparent',
-                borderRadius: '24px',
-                border: 1,
-                borderColor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
-                overflow: 'hidden',
-                boxShadow: theme.palette.mode === 'dark' 
-                  ? '0 8px 32px rgba(0,0,0,0.5)' 
-                  : '0 8px 32px rgba(0,0,0,0.1)',
-              }}
-            >
-              {/* 输入框 */}
-              <TextField
-                fullWidth
-                multiline
-                maxRows={6}
-                minRows={1}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyPress={handleKeyPress}
-                onPaste={handlePaste}
-                placeholder={t('chat.inputPlaceholder', '输入消息...')}
-                disabled={false}
-                variant="standard"
-                InputProps={{
-                  disableUnderline: true,
-                }}
-                sx={{
-                  '& .MuiInputBase-root': {
-                    px: 2,
-                    py: 1.5,
-                    fontSize: '0.9375rem',
-                  },
-                }}
-              />
-
-              {/* 底部工具栏 */}
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  px: 1.5,
-                  py: 1,
-                  borderTop: 1,
-                  borderColor: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
-                }}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  hidden
-                  multiple
-                  onChange={handleChooseFiles}
-                  accept="image/*,.txt,.md,.json"
-                />
-
-                {/* 附件按钮 */}
-                <Tooltip title={t('chat.addAttachment', '添加附件')}>
+              <Tooltip title="对话设置">
+                <span>
                   <IconButton
                     size="small"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={false}
-                    sx={{ color: 'text.secondary' }}
+                    onClick={() => setSettingsOpen(true)}
+                    disabled={!currentSession || isReadOnly}
                   >
-                    <Paperclip size={20} />
-                  </IconButton>
-                </Tooltip>
-
-                {/* 模型选择 */}
-                <Tooltip title={currentSession.model || t('chat.selectModel', '选择模型')}>
-                  <Chip
-                    size="small"
-                    label={currentSession.model || t('chat.selectModel', '选择模型')}
-                    onClick={(e) => setModelAnchor(e.currentTarget)}
-                    icon={<Sparkles size={14} />}
-                    deleteIcon={<ChevronDown size={14} />}
-                    onDelete={(e) => setModelAnchor(e.currentTarget as HTMLElement)}
-                    sx={{
-                      ml: 1,
-                      borderRadius: '8px',
-                      cursor: 'pointer',
-                      maxWidth: 150,
-                      opacity: currentSession.model ? 1 : 0.7,
-                      '& .MuiChip-label': {
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      },
-                      '& .MuiChip-deleteIcon': {
-                        color: 'inherit',
-                      },
-                    }}
-                  />
-                </Tooltip>
-
-                <Box sx={{ flex: 1 }} />
-
-                {/* 快捷键提示 */}
-                {!loading && (
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      color: 'text.disabled',
-                      fontSize: '0.65rem',
-                      mr: 1,
-                      display: { xs: 'none', sm: 'block' },
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {t('chat.sendHint', '发送')}
-                  </Typography>
-                )}
-
-                {/* 选项按钮 */}
-                <Tooltip title={t('chat.moreOptions', '更多选项')}>
-                  <IconButton size="small" onClick={(e) => setOptionsAnchor(e.currentTarget)} sx={{ mr: 1 }}>
                     <Settings size={18} />
                   </IconButton>
-                </Tooltip>
-
-                {/* 发送按钮 */}
-                {loading ? (
-                  <>
-                    {/* 队列按钮 - 当AI响应时用户输入显示 */}
-                    {(input.trim() || files.length > 0) && (
-                      <Tooltip title={t('chat.addToQueue', '加入队列')}>
-                        <IconButton
-                          onClick={handleAddToQueue}
-                          sx={{
-                            bgcolor: 'warning.main',
-                            color: 'warning.contrastText',
-                            '&:hover': { bgcolor: 'warning.dark' },
-                            mr: 1,
-                          }}
-                        >
-                          <Zap size={20} />
-                        </IconButton>
-                      </Tooltip>
-                    )}
-                    {/* 暂停按钮 */}
-                    <IconButton
-                      onClick={handlePauseStream}
-                      sx={{
-                        bgcolor: 'error.main',
-                        color: 'error.contrastText',
-                        '&:hover': { bgcolor: 'error.dark' },
-                      }}
-                    >
-                      <X size={20} />
-                    </IconButton>
-                  </>
-                ) : (
-                  <IconButton
-                    onClick={sendMessage}
-                    disabled={!input.trim() && files.length === 0}
-                    sx={{
-                      bgcolor: 'primary.main',
-                      color: 'primary.contrastText',
-                      '&:hover': { bgcolor: 'primary.dark' },
-                      '&.Mui-disabled': { bgcolor: 'action.disabledBackground', color: 'action.disabled' },
-                    }}
-                  >
-                    <Send size={20} />
-                  </IconButton>
-                )}
-              </Box>
-            </Box>
-        </>
-        )}
-      </Box>
-        )}
-
-      {/* 模型选择 Popover */}
-      <Popover
-        open={Boolean(modelAnchor)}
-        anchorEl={modelAnchor}
-        onClose={() => setModelAnchor(null)}
-        anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
-        transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-        PaperProps={{ sx: { borderRadius: '12px', maxHeight: 300, minWidth: 200 } }}
-      >
-        <List dense sx={{ py: 0.5 }}>
-          {models.length === 0 ? (
-            <ListItem disablePadding>
-              <Box sx={{ p: 2, textAlign: 'center', color: 'text.secondary', width: '100%' }}>
-                <Typography variant="body2">{t('chat.noModelsConfig', '暂无可用模型')}</Typography>
-                <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>
-                  {t('chat.selectModelOnSend', '首次发送消息时可选择模型')}
-                </Typography>
-              </Box>
-            </ListItem>
-          ) : (
-            models.map((model) => (
-              <ListItem key={model.id} disablePadding>
-                <ListItemButton
-                  selected={currentSession?.model === model.id}
-                  onClick={() => updateCurrentModel(model.id)}
-                  sx={{ borderRadius: '8px', mx: 0.5, my: 0.25 }}
-                >
-                  <ListItemText
-                    primary={model.id}
-                    secondary={model.context_length ? formatContextLength(model.context_length) : undefined}
-                    primaryTypographyProps={{ fontSize: '0.875rem' }}
-                    secondaryTypographyProps={{ fontSize: '0.75rem', color: 'text.secondary' }}
-                  />
-                </ListItemButton>
-              </ListItem>
-            ))
-          )}
-        </List>
-      </Popover>
-
-      {/* 选项 Popover */}
-      <Popover
-        open={Boolean(optionsAnchor)}
-        anchorEl={optionsAnchor}
-        onClose={() => setOptionsAnchor(null)}
-        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
-        transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-        PaperProps={{ sx: { borderRadius: '12px', p: 2, minWidth: 280 } }}
-      >
-        <Typography variant="subtitle2" sx={{ mb: 2, fontWeight: 600 }}>
-          {t('chat.options', '选项')}
-        </Typography>
-
-        {/* 流式输出 */}
-        <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
-          <Zap size={18} style={{ marginRight: 8 }} />
-          <Typography variant="body2" sx={{ flex: 1 }}>
-            {t('chat.streamOutput', '流式输出')}
-          </Typography>
-          <Switch
-            size="small"
-            checked={currentSession?.stream ?? true}
-            onChange={(e) => updateCurrentStream(e.target.checked)}
-            disabled={isReadOnly}
-          />
-        </Box>
-
-        {/* 思考模式（仅对配置了 thinkingModel 的模型显示） */}
-        {(() => {
-          const selectedModel = models.find(m => m.id === currentSession?.model);
-          const hasThinking = selectedModel?.thinkingModel === true;
-          const thinkingType = selectedModel?.thinkingModelType || '';
-          return hasThinking ? (
-            <>
-              <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
-                <Brain size={18} style={{ marginRight: 8 }} />
-                <Typography variant="body2" sx={{ flex: 1 }}>
-                  {t('chat.thinking', '思考模式')}
-                </Typography>
-                <Switch
-                  size="small"
-                  checked={currentSession?.thinking ?? false}
-                  onChange={(e) => updateCurrentThinking(e.target.checked)}
-                  disabled={isReadOnly}
-                />
-              </Box>
-              {currentSession?.thinking && (
-                <Box sx={{ pl: 3.5, mb: 1.5 }}>
-                  {(thinkingType === 'openai' || thinkingType === 'deepseek') && (
-                    <FormControl fullWidth size="small">
-                      <InputLabel>{t('chat.thinkingEffort', '思考强度')}</InputLabel>
-                      <Select
-                        value={currentSession?.reasoningEffort || (thinkingType === 'deepseek' ? 'high' : 'medium')}
-                        label={t('chat.thinkingEffort', '思考强度')}
-                        onChange={(e) => {
-                          setSessions(prev => prev.map(s =>
-                            s.id === currentSessionId ? { ...s, reasoningEffort: e.target.value } : s
-                          ));
-                        }}
-                        disabled={isReadOnly}
-                      >
-                        {thinkingType === 'deepseek' ? (
-                          <>
-                            <MenuItem value="high">High (标准思考)</MenuItem>
-                            <MenuItem value="max">Max (极致思考)</MenuItem>
-                          </>
-                        ) : (
-                          <>
-                            <MenuItem value="low">Low (轻度)</MenuItem>
-                            <MenuItem value="medium">Medium (适中)</MenuItem>
-                            <MenuItem value="high">High (深度)</MenuItem>
-                          </>
-                        )}
-                      </Select>
-                    </FormControl>
-                  )}
-                  {thinkingType === 'claude' && (
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                      <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap', minWidth: 60 }}>
-                        {t('chat.thinkingBudget', '思考预算')}
-                      </Typography>
-                      <TextField
-                        type="number"
-                        size="small"
-                        value={currentSession?.thinkingBudgetTokens || 4096}
-                        onChange={(e) => {
-                          const val = parseInt(e.target.value) || 1024;
-                          setSessions(prev => prev.map(s =>
-                            s.id === currentSessionId ? { ...s, thinkingBudgetTokens: Math.max(1024, val) } : s
-                          ));
-                        }}
-                        InputProps={{ inputProps: { min: 1024, max: 32000, step: 1024 } }}
-                        sx={{ width: 120 }}
-                        disabled={isReadOnly}
-                      />
-                      <Typography variant="caption" color="text.disabled">
-                        tokens
-                      </Typography>
-                    </Box>
-                  )}
-                </Box>
+                </span>
+              </Tooltip>
+              {isMobile && (
+                <IconButton size="small" onClick={() => setMobileDrawerOpen(true)}>
+                  <MessageSquare size={18} />
+                </IconButton>
               )}
-            </>
-          ) : null;
-        })()}
-
-        {/* 公开会话 */}
-        <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
-          <Globe2 size={18} style={{ marginRight: 8 }} />
-          <Typography variant="body2" sx={{ flex: 1 }}>
-            {t('chat.publicSession', '公开会话')}
-          </Typography>
-          <Switch
-            size="small"
-            checked={currentSession?.isPublic ?? false}
-            onChange={(e) => {
-              if (currentSession) {
-                updateSession(currentSession.id, { isPublic: e.target.checked });
-              }
-            }}
-            disabled={isReadOnly}
-          />
-        </Box>
-
-        {/* 复制会话链接 */}
-        {currentSession?.isPublic && (
-          <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
-            <Globe size={18} style={{ marginRight: 8 }} />
-            <Button
-              size="small"
-              onClick={async () => {
-                const link = `${window.location.origin}/chat/session/${currentSession.id}`;
-                try {
-                  await copyToClipboard(link);
-                  setSnackbar({ open: true, message: t('chat.linkCopied', '链���已复制') });
-                } catch (e) {
-                  console.error('Failed to copy link:', e);
-                }
-              }}
-              sx={{
-                flex: 1,
-                justifyContent: 'flex-start',
-                textTransform: 'none',
-              }}
-              startIcon={<Copy size={14} />}
-            >
-              {t('chat.copyLink', '复制链接')}
-            </Button>
-          </Box>
-        )}
-
-        <Divider sx={{ my: 1.5 }} />
-
-        {/* 超时设置 */}
-        <Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
-            <Clock size={18} style={{ marginRight: 8 }} />
-            <Typography variant="body2">
-              {t('chat.timeout', '超时时间')}: {currentSession?.timeout || DEFAULT_TIMEOUT}s
-            </Typography>
-          </Box>
-            <Slider
-            value={currentSession?.timeout || DEFAULT_TIMEOUT}
-            onChange={(_, value) => updateCurrentTimeout(value as number)}
-            min={10}
-            max={1000}
-            step={10}
-            marks={[
-              { value: 10, label: '10s' },
-              { value: 60, label: '60s' },
-              { value: 300, label: '300s' },
-              { value: 600, label: '600s' },
-              { value: 1000, label: '1000s' },
-            ]}
-            sx={{ mt: 1 }}
-          />
-        </Box>
-      </Popover>
-
-      {/* 菜单 */}
-      <Menu
-        anchorEl={menuAnchor}
-        open={Boolean(menuAnchor)}
-        onClose={() => setMenuAnchor(null)}
-        PaperProps={{ sx: { borderRadius: '12px', minWidth: 160 } }}
-      >
-        <MenuItem
-          onClick={() => selectedSessionId && openSettings(selectedSessionId)}
-          sx={{ borderRadius: '8px', mx: 0.5 }}
-        >
-          <Settings size={16} style={{ marginRight: 8 }} />
-          {t('chat.settings', '设置')}
-        </MenuItem>
-        <MenuItem
-          onClick={() => selectedSessionId && handleDeleteSession(selectedSessionId)}
-          sx={{ borderRadius: '8px', mx: 0.5, color: 'error.main' }}
-        >
-          <Trash2 size={16} style={{ marginRight: 8 }} />
-          {t('chat.delete', '删除')}
-        </MenuItem>
-      </Menu>
-
-      {/* 设置对话框 */}
-      <Dialog
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        maxWidth="sm"
-        fullWidth
-        PaperProps={{ sx: { borderRadius: '16px' } }}
-      >
-        <DialogTitle sx={{ fontWeight: 600 }}>{t('chat.sessionSettings', '对话设置')}</DialogTitle>
-        <DialogContent>
-          <TextField
-            fullWidth
-            label={t('chat.title', '标题')}
-            value={editingTitle}
-            onChange={(e) => setEditingTitle(e.target.value)}
-            sx={{ mt: 1 }}
-            variant="outlined"
-          />
-
-          <FormControl fullWidth sx={{ mt: 2 }} disabled={models.length === 0}>
-            <InputLabel>{t('chat.model', '模型')}</InputLabel>
-            <Select value={editingModel} label={t('chat.model', '模型')} onChange={(e) => setEditingModel(e.target.value)}>
-              {models.length === 0 ? (
-                <MenuItem disabled value="">
-                  {t('chat.noModelsConfig', '暂无可用模型')}
-                </MenuItem>
-              ) : (
-                models.map((model) => (
-                  <MenuItem key={model.id} value={model.id}>
-                    {model.id}
-                  </MenuItem>
-                ))
-              )}
-            </Select>
-          </FormControl>
-
-          <FormControl fullWidth sx={{ mt: 2 }}>
-            <InputLabel>{t('chat.apiType', 'API 类型')}</InputLabel>
-            <Select
-              value={editingApiType}
-              label={t('chat.apiType', 'API 类型')}
-              onChange={(e) => setEditingApiType(e.target.value as ApiType)}
-            >
-              {API_TYPES.map((apiType) => (
-                <MenuItem key={apiType.value} value={apiType.value}>
-                  {apiType.label}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-
-          <TextField
-            fullWidth
-            multiline
-            rows={3}
-            label={t('chat.systemPrompt', '系统提示词')}
-            value={editingSystemPrompt}
-            onChange={(e) => setEditingSystemPrompt(e.target.value)}
-            sx={{ mt: 2 }}
-            variant="outlined"
-            helperText={t('chat.systemPromptHelper', '设置 AI 的角色和行为')}
-          />
-
-          <Box sx={{ mt: 2, display: 'flex', gap: 2, alignItems: 'center' }}>
-            <FormControlLabel
-              control={<Switch checked={editingStream} onChange={(e) => setEditingStream(e.target.checked)} />}
-              label={t('chat.stream', '流式输出')}
-            />
+            </Stack>
           </Box>
 
-          <Box sx={{ mt: 2 }}>
-            <Typography variant="body2" sx={{ mb: 1 }}>
-              超时时间: {editingTimeout}秒
-            </Typography>
-            <Slider
-              value={editingTimeout}
-              onChange={(_, value) => setEditingTimeout(value as number)}
-              min={10}
-              max={300}
-              step={10}
-              marks={[
-                { value: 10, label: '10s' },
-                { value: 60, label: '60s' },
-                { value: 120, label: '120s' },
-                { value: 300, label: '300s' },
-              ]}
-            />
-          </Box>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setSettingsOpen(false)} sx={{ borderRadius: '8px' }}>
-            {t('common.cancel', '取消')}
-          </Button>
-          <Button onClick={saveSettings} variant="contained" sx={{ borderRadius: '8px' }}>
-            {t('common.save', '保存')}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* 图片预览对话框 */}
-      <Dialog
-        open={imagePreviewOpen}
-        onClose={() => setImagePreviewOpen(false)}
-        maxWidth="lg"
-        PaperProps={{ sx: { borderRadius: '16px', bgcolor: 'background.default' } }}
-      >
-        <Box sx={{ p: 1, display: 'flex', justifyContent: 'flex-end' }}>
-          <IconButton onClick={() => setImagePreviewOpen(false)}>
-            <X size={20} />
-          </IconButton>
-        </Box>
-        <Box sx={{ p: 2, pt: 0, display: 'flex', justifyContent: 'center' }}>
+          {/* Messages Scroll Container */}
           <Box
-            component="img"
-            src={previewImageUrl}
-            alt="Preview"
-            sx={{ maxWidth: '100%', maxHeight: '80vh', objectFit: 'contain', borderRadius: '8px' }}
-          />
-        </Box>
-      </Dialog>
-
-      {/* 消息信息对话框 */}
-      <Dialog
-        open={messageInfoOpen}
-        onClose={() => setMessageInfoOpen(false)}
-        maxWidth="sm"
-        fullWidth
-        PaperProps={{ sx: { borderRadius: '16px', bgcolor: 'background.default' } }}
-      >
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          {t('chat.messageInfo', '消息信息')}
-          <IconButton onClick={() => setMessageInfoOpen(false)}>
-            <X size={20} />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent dividers>
-          {messageInfo && (
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <Box>
-                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                  {t('chat.role', '角色')}
-                </Typography>
-                <Typography variant="body1">
-                  {messageInfo.role === 'user' ? t('chat.user', '用户') : t('chat.assistant', 'AI助手')}
-                </Typography>
-              </Box>
-              
-              {messageInfo.model && (
-                <Box>
-                  <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                    {t('chat.model', '模型')}
-                  </Typography>
-                  <Typography variant="body1" sx={{ fontFamily: 'monospace' }}>
-                    {messageInfo.model}
-                  </Typography>
-                </Box>
-              )}
-              
-              {messageInfo.usage && (
-                <Box>
-                  <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                    {t('chat.tokenUsage', 'Token使用量')}
-                  </Typography>
-                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                    <Typography variant="body2">
-                      {t('chat.promptTokens', '提示词')}: {messageInfo.usage.prompt_tokens}
-                    </Typography>
-                    <Typography variant="body2">
-                      {t('chat.completionTokens', '补全')}: {messageInfo.usage.completion_tokens}
-                    </Typography>
-                    <Typography variant="body2">
-                      {t('chat.totalTokens', '总计')}: {messageInfo.usage.total_tokens}
-                    </Typography>
-                  </Box>
-                </Box>
-              )}
-              
-              <Box>
-                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                  {t('chat.timestamp', '时间戳')}
-                </Typography>
-                <Typography variant="body1">
-                  {new Date(messageInfo.timestamp).toLocaleString()}
-                </Typography>
-              </Box>
-              
-              {messageInfo.thinking && (
-                <Box>
-                  <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                    {t('chat.thinkingProcess', '思考过程')}
-                  </Typography>
-                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                    {messageInfo.thinking.substring(0, 200)}...
-                  </Typography>
-                </Box>
-              )}
-            </Box>
-          )}
-        </DialogContent>
-      </Dialog>
-      </Box>
-
-      {/* 工作空间面板 (有文件树时显示) */}
-      {currentSession?.fileTree && currentSession.fileTree.length > 0 && !isMobile && (
-        <Box sx={{ display: 'flex', flexShrink: 0 }}>
-          {/* 拖拽调整手柄 */}
-          <Box
-            onMouseDown={handleWorkspaceResizeStart}
+            ref={messageContainerRef}
+            onScroll={handleScrollMessages}
             sx={{
-              width: 4,
-              cursor: 'col-resize',
-              bgcolor: 'divider',
-              transition: 'background-color 0.15s',
-              '&:hover': { bgcolor: 'primary.main' },
-              flexShrink: 0,
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              py: 2.5,
             }}
-          />
-          <Box sx={{
-            width: workspaceWidth,
-            flexShrink: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            bgcolor: 'background.paper',
-          }}>
-            <WorkspacePanel
-            fileTree={currentSession.fileTree}
-            sessionId={currentSession.id}
-            onFileTreeChange={(newTree) => {
-              const cs = currentSession;
-              if (!cs) return;
-              setSessions((prev) =>
-                prev.map((s) =>
-                  s.id === cs.id ? { ...s, fileTree: newTree } : s
-                )
-              );
-            }}
-          />
-        </Box>
-        </Box>
-      )}
+          >
+            {!currentSession || currentSession.messages.length === 0 ? (
+              <Box
+                sx={{
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  px: 3,
+                  textAlign: 'center',
+                }}
+              >
+                <Box
+                  sx={{
+                    width: 60,
+                    height: 60,
+                    borderRadius: 4,
+                    bgcolor: theme.palette.primaryContainer,
+                    color: theme.palette.onPrimaryContainer,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    mb: 2,
+                  }}
+                >
+                  <Sparkles size={28} />
+                </Box>
+                <Typography variant="h5" sx={{ fontWeight: 700, mb: 1 }}>
+                  {user ? `你好，${user.username}` : 'Phantom Mock Chat'}
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 460, mb: 3 }}>
+                  选择模型并输入消息开始对话，支持深度思考、工具调用、代码工作区与文件上传。
+                </Typography>
+                <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="center" useFlexGap>
+                  {[
+                    '帮我写一个 React 响应式卡片组件',
+                    '解释一下这段代码的优化空间',
+                    '用 Python 写一个异步爬虫示例',
+                  ].map((prompt) => (
+                    <Chip
+                      key={prompt}
+                      label={prompt}
+                      onClick={() => setInput(prompt)}
+                      variant="outlined"
+                      sx={{ cursor: 'pointer' }}
+                    />
+                  ))}
+                </Stack>
+              </Box>
+            ) : (
+              <Box sx={{ maxWidth: 920, mx: 'auto', width: '100%' }}>
+                {currentSession.messages.map((message, index) => (
+                  <MessageBubble
+                    key={`${message.timestamp}-${index}`}
+                    message={message}
+                    isLoading={loading}
+                    isLastMessage={index === currentSession.messages.length - 1}
+                    isReadOnly={isReadOnly}
+                    onCopy={() => handleCopyMessage(message.content)}
+                    onDelete={() => handleDeleteMessage(index)}
+                    onEdit={() => setEditMessageState({ index, content: message.content })}
+                    onResend={() => handleResendMessage(message, index)}
+                    onImagePreview={(url) => setImagePreviewUrl(url)}
+                    onInfo={() => setMessageInfo(message)}
+                  />
+                ))}
+              </Box>
+            )}
+          </Box>
 
-      {/* 桌面端侧边栏 - 默认折叠 */}
-      {!isMobile && (
-        <Box sx={{ display: 'flex', flexShrink: 0 }}>
-          {/* 折叠时的切换条 */}
-          {!sessionDrawerOpen && (
+          {/* Jump to bottom button */}
+          {!isUserNearBottom && currentSession && currentSession.messages.length > 0 && (
+            <Box sx={{ position: 'absolute', right: 24, bottom: 168, zIndex: 5 }}>
+              <IconButton
+                size="small"
+                onClick={() => scrollToBottom('smooth')}
+                sx={{
+                  bgcolor: theme.palette.surfaceContainerHigh,
+                  border: `1px solid ${theme.palette.outlineVariant}`,
+                  boxShadow: 2,
+                }}
+              >
+                <ArrowDown size={18} />
+              </IconButton>
+            </Box>
+          )}
+
+          {/* Context Warning */}
+          {currentSession && (
+            <Box sx={{ maxWidth: 920, width: '100%', mx: 'auto' }}>
+              <ContextWarningBar
+                messages={currentSession.messages}
+                contextLength={currentModelObj?.context_length}
+                onCompress={handleCompress}
+                compressing={compressing}
+              />
+            </Box>
+          )}
+
+          {error && (
+            <Box sx={{ maxWidth: 920, width: '100%', mx: 'auto', px: { xs: 1.5, sm: 3 }, mb: 1 }}>
+              <Alert severity="error" onClose={() => setError('')} sx={{ borderRadius: 3 }}>
+                {error}
+              </Alert>
+            </Box>
+          )}
+
+          {/* Composer or Read-Only Banner */}
+          {isReadOnly ? (
+            <Box sx={{ px: 3, pb: 2.5, maxWidth: 920, width: '100%', mx: 'auto' }}>
+              <Alert severity="info" icon={<Lock size={18} />} sx={{ borderRadius: 3 }}>
+                这是公开分享的只读会话，您可以浏览历史记录或点击右上角“新对话”创建自己的会话。
+              </Alert>
+            </Box>
+          ) : (
+            <ChatComposer
+              input={input}
+              onInputChange={setInput}
+              files={files}
+              onChooseFiles={handleChooseFiles}
+              onRemoveFile={(id) => setFiles((prev) => prev.filter((f) => f.id !== id))}
+              onSend={() => sendMessage()}
+              onAddToQueue={handleAddToQueue}
+              onPause={handlePauseStream}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              loading={loading}
+              isReadOnly={isReadOnly}
+              queueLength={messageQueue.length}
+              currentModelName={currentModelObj?.id || ''}
+              onOpenModelMenu={(anchor) => setModelAnchor(anchor)}
+              stream={sessionParams.stream}
+              onToggleStream={() => handleUpdateParams({ ...sessionParams, stream: !sessionParams.stream })}
+              thinking={sessionParams.thinking}
+              onToggleThinking={() => handleUpdateParams({ ...sessionParams, thinking: !sessionParams.thinking })}
+              enableBuiltinTools={sessionParams.enableBuiltinTools}
+              onToggleBuiltinTools={() =>
+                handleUpdateParams({
+                  ...sessionParams,
+                  enableBuiltinTools: !sessionParams.enableBuiltinTools,
+                })
+              }
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          )}
+        </Box>
+
+        {/* Workspace Panel (when session has files) */}
+        {hasFileTree && currentSession && (
+          <Box sx={{ display: { xs: 'none', lg: 'flex' }, flexShrink: 0, height: '100%' }}>
             <Box
-              onClick={() => setSessionDrawerOpen(true)}
+              onMouseDown={handleWorkspaceResizeStart}
               sx={{
-                width: 20,
+                width: 4,
+                cursor: 'col-resize',
+                bgcolor: theme.palette.outlineVariant,
+                '&:hover': { bgcolor: theme.palette.primary.main },
+                transition: 'background-color 0.15s',
+              }}
+            />
+            <Box sx={{ width: workspaceWidth, height: '100%', overflow: 'hidden' }}>
+              <WorkspacePanel
+                fileTree={(currentSession as any).fileTree || []}
+                sessionId={currentSession.id}
+                onFileTreeChange={(newTree) => {
+                  setSessions((prev) =>
+                    prev.map((s) => (s.id === currentSession.id ? { ...s, fileTree: newTree } : s))
+                  );
+                }}
+              />
+            </Box>
+          </Box>
+        )}
+
+        {/* Desktop Session Sidebar Toggle */}
+        {!isMobile && (
+          <Box sx={{ display: 'flex', flexShrink: 0 }}>
+            <Box
+              onClick={() => setSessionDrawerOpen((v) => !v)}
+              sx={{
+                width: 24,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 cursor: 'pointer',
-                borderLeft: 1,
-                borderColor: 'divider',
-                bgcolor: 'action.hover',
-                '&:hover': { bgcolor: 'action.selected' },
-                transition: 'background-color 0.15s',
+                borderLeft: `1px solid ${theme.palette.outlineVariant}`,
+                bgcolor: theme.palette.surfaceContainerLow,
+                '&:hover': { bgcolor: theme.palette.surfaceContainer },
               }}
             >
-              <PanelRight size={14} style={{ color: 'text.disabled' }} />
+              {sessionDrawerOpen ? <PanelRightClose size={14} /> : <PanelRight size={14} />}
             </Box>
-          )}
-          {sessionDrawerOpen && (
-            <Box sx={{ display: 'flex' }}>
+            {sessionDrawerOpen && (
               <Box
-                onClick={() => setSessionDrawerOpen(false)}
                 sx={{
-                  width: 20,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  borderLeft: 1,
-                  borderColor: 'divider',
-                  bgcolor: 'action.hover',
-                  '&:hover': { bgcolor: 'action.selected' },
-                  transition: 'background-color 0.15s',
+                  width: CHAT_DRAWER_WIDTH,
+                  borderLeft: `1px solid ${theme.palette.outlineVariant}`,
+                  height: '100%',
                 }}
               >
-                <PanelRightClose size={14} style={{ color: 'text.disabled' }} />
+                <ChatSidebar
+                  sessions={sessions as ChatSession[]}
+                  currentSessionId={currentSessionId}
+                  onSelectSession={(id) => {
+                    setCurrentSessionId(id);
+                    navigate(`/chat/session/${id}`, { replace: true });
+                  }}
+                  onCreateSession={handleCreateNewSession}
+                  onDeleteSession={handleDeleteSession}
+                  onOpenMenu={(id, anchor) => {
+                    setSelectedSessionId(id);
+                    setMenuAnchor(anchor);
+                  }}
+                />
               </Box>
-              <Box sx={{ width: DRAWER_WIDTH, display: 'flex', flexDirection: 'column', borderLeft: 1, borderColor: 'divider' }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', px: 1.5, py: 0.5, borderBottom: 1, borderColor: 'divider' }}>
-                  <Typography variant="caption" sx={{ flex: 1, fontWeight: 600, color: 'text.secondary' }}>
-                    {t('chat.sessions', '会话')}
-                  </Typography>
-                </Box>
-                <Box sx={{ flex: 1, overflow: 'auto' }}>
-                  {drawerContent}
-                </Box>
-              </Box>
-            </Box>
-          )}
-        </Box>
-      )}
+            )}
+          </Box>
+        )}
+      </Box>
 
-      {/* 移动端抽屉 */}
+      {/* Mobile Session Drawer */}
       <Drawer
-        variant="temporary"
         anchor="right"
         open={mobileDrawerOpen}
         onClose={() => setMobileDrawerOpen(false)}
-        sx={{
-          display: { xs: 'block', md: 'none' },
-          '& .MuiDrawer-paper': { width: '85%', maxWidth: 320 },
-        }}
+        PaperProps={{ sx: { width: '85%', maxWidth: 320 } }}
       >
-        {drawerContent}
+        <ChatSidebar
+          sessions={sessions as ChatSession[]}
+          currentSessionId={currentSessionId}
+          onSelectSession={(id) => {
+            setCurrentSessionId(id);
+            navigate(`/chat/session/${id}`, { replace: true });
+            setMobileDrawerOpen(false);
+          }}
+          onCreateSession={handleCreateNewSession}
+          onDeleteSession={handleDeleteSession}
+          onOpenMenu={(id, anchor) => {
+            setSelectedSessionId(id);
+            setMenuAnchor(anchor);
+          }}
+        />
       </Drawer>
 
-      {/* Snackbar */}
+      {/* Model Selector Menu */}
+      <Menu
+        anchorEl={modelAnchor}
+        open={Boolean(modelAnchor)}
+        onClose={() => setModelAnchor(null)}
+        PaperProps={{ sx: { maxHeight: 360, minWidth: 220 } }}
+      >
+        {models.map((m) => (
+          <MenuItem
+            key={m.id}
+            selected={m.id === currentSession?.model}
+            onClick={() => {
+              if (currentSession) {
+                updateSession(currentSession.id, { model: m.id });
+              }
+              setModelAnchor(null);
+            }}
+          >
+            <Stack sx={{ width: '100%' }}>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                {m.id}
+              </Typography>
+              {m.description && (
+                <Typography variant="caption" color="text.secondary" noWrap>
+                  {m.description}
+                </Typography>
+              )}
+            </Stack>
+          </MenuItem>
+        ))}
+      </Menu>
+
+      {/* Session Context Menu */}
+      <Menu
+        anchorEl={menuAnchor}
+        open={Boolean(menuAnchor)}
+        onClose={() => setMenuAnchor(null)}
+      >
+        <MenuItem
+          onClick={() => {
+            const target = sessions.find((s) => s.id === selectedSessionId);
+            setRenameTitle(target?.title || '');
+            setRenameDialogOpen(true);
+            setMenuAnchor(null);
+          }}
+        >
+          <Edit3 size={15} style={{ marginRight: 8 }} />
+          重命名
+        </MenuItem>
+        <MenuItem
+          onClick={async () => {
+            if (selectedSessionId) {
+              const target = sessions.find((s) => s.id === selectedSessionId);
+              await updateSession(selectedSessionId, { isPublic: !target?.isPublic });
+            }
+            setMenuAnchor(null);
+          }}
+        >
+          <Globe2 size={15} style={{ marginRight: 8 }} />
+          切换公开状态
+        </MenuItem>
+        <Divider />
+        <MenuItem
+          sx={{ color: 'error.main' }}
+          onClick={() => {
+            if (selectedSessionId) handleDeleteSession(selectedSessionId);
+            setMenuAnchor(null);
+          }}
+        >
+          <Trash2 size={15} style={{ marginRight: 8 }} />
+          删除会话
+        </MenuItem>
+      </Menu>
+
+      {/* Session Settings Dialog */}
+      <ChatSettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        params={sessionParams}
+        onChange={handleUpdateParams}
+      />
+
+      {/* Rename Session Dialog */}
+      <Dialog open={renameDialogOpen} onClose={() => setRenameDialogOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>重命名会话</DialogTitle>
+        <DialogContent>
+          <TextField
+            fullWidth
+            autoFocus
+            value={renameTitle}
+            onChange={(e) => setRenameTitle(e.target.value)}
+            sx={{ mt: 1 }}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={() => setRenameDialogOpen(false)}>取消</Button>
+          <Button
+            variant="contained"
+            onClick={async () => {
+              if (selectedSessionId && renameTitle.trim()) {
+                await updateSession(selectedSessionId, { title: renameTitle.trim() });
+              }
+              setRenameDialogOpen(false);
+            }}
+          >
+            保存
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Edit Message Dialog */}
+      <Dialog
+        open={Boolean(editMessageState)}
+        onClose={() => setEditMessageState(null)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 600 }}>编辑消息</DialogTitle>
+        <DialogContent>
+          <TextField
+            fullWidth
+            multiline
+            minRows={4}
+            maxRows={12}
+            value={editMessageState?.content || ''}
+            onChange={(e) =>
+              setEditMessageState((prev) => (prev ? { ...prev, content: e.target.value } : null))
+            }
+            sx={{ mt: 1 }}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={() => setEditMessageState(null)}>取消</Button>
+          <Button variant="contained" onClick={handleSaveEditedMessage}>
+            保存
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Message Info Dialog */}
+      <Dialog open={Boolean(messageInfo)} onClose={() => setMessageInfo(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>消息详情</DialogTitle>
+        <DialogContent>
+          {messageInfo && (
+            <Stack spacing={1} sx={{ mt: 1 }}>
+              <Typography variant="body2">模型: {messageInfo.model || '-'}</Typography>
+              <Typography variant="body2">
+                时间: {new Date(messageInfo.timestamp).toLocaleString()}
+              </Typography>
+              {messageInfo.usage && (
+                <>
+                  <Typography variant="body2">Prompt Tokens: {messageInfo.usage.prompt_tokens}</Typography>
+                  <Typography variant="body2">
+                    Completion Tokens: {messageInfo.usage.completion_tokens}
+                  </Typography>
+                  <Typography variant="body2">Total Tokens: {messageInfo.usage.total_tokens}</Typography>
+                </>
+              )}
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setMessageInfo(null)}>关闭</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Image Preview Dialog */}
+      <Dialog open={Boolean(imagePreviewUrl)} onClose={() => setImagePreviewUrl(null)} maxWidth="md">
+        {imagePreviewUrl && (
+          <Box
+            component="img"
+            src={imagePreviewUrl}
+            alt="Preview"
+            sx={{ maxWidth: '100%', maxHeight: '85vh', display: 'block' }}
+          />
+        )}
+      </Dialog>
+
       <Snackbar
         open={snackbar.open}
         autoHideDuration={2000}
@@ -3791,7 +1399,6 @@ export function UserChatPage() {
         message={snackbar.message}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       />
-    </Box>
     </>
   );
 }

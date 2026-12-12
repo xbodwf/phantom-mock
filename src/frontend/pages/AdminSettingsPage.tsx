@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  Container,
   Box,
   Card,
   CardContent,
@@ -14,9 +13,12 @@ import {
   Stack,
   Alert,
   Divider,
+  useTheme,
 } from '@mui/material';
+import { Mail, ShieldCheck, Send, LifeBuoy, Save } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { PageHeader } from '../components/ui/PageHeader';
 import axios from 'axios';
 
 interface EmailSettings {
@@ -27,12 +29,15 @@ interface EmailSettings {
     brandName: string;
   };
   supportEmail?: string;
+  upstreamTimeoutMs?: number;
 }
 
 export function AdminSettingsPage() {
   const navigate = useNavigate();
+  const theme = useTheme();
   const { user, token } = useAuth();
   const { t } = useTranslation();
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -47,6 +52,7 @@ export function AdminSettingsPage() {
       brandName: '',
     },
     supportEmail: '',
+    upstreamTimeoutMs: 180000,
   });
 
   useEffect(() => {
@@ -54,7 +60,6 @@ export function AdminSettingsPage() {
       navigate('/login');
       return;
     }
-
     fetchSettings();
   }, [user, token, navigate]);
 
@@ -71,6 +76,7 @@ export function AdminSettingsPage() {
           brandName: '',
         },
         supportEmail: response.data.supportEmail || '',
+        upstreamTimeoutMs: response.data.upstreamTimeoutMs ?? 180000,
       });
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to load settings');
@@ -85,11 +91,9 @@ export function AdminSettingsPage() {
     setSuccess('');
 
     try {
-      await axios.put(
-        '/api/settings',
-        settings,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      await axios.put('/api/settings', settings, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       setSuccess(t('admin.settingsSaved'));
       setTimeout(() => setSuccess(''), 3000);
     } catch (err: any) {
@@ -99,228 +103,227 @@ export function AdminSettingsPage() {
     }
   };
 
+  const handleSendTestEmail = async () => {
+    setTestingEmail(true);
+    setError('');
+    setSuccess('');
+    try {
+      await axios.post(
+        '/api/settings/test-email',
+        { to: testEmailTo.trim() },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setSuccess('测试邮件已发送，请查收！');
+    } catch (err: any) {
+      setError(err.response?.data?.error || '测试邮件发送失败');
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
   if (loading) {
     return <LoadingSpinner />;
   }
 
   return (
-    <Container maxWidth="md" sx={{ py: 4 }}>
-      <Box sx={{ mb: 4 }}>
-        <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>
-          {t('admin.loginSettings')}
-        </Typography>
-        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-          {t('admin.loginSettingsDesc')}
-        </Typography>
-      </Box>
+    <Box sx={{ maxWidth: 880, mx: 'auto' }}>
+      <PageHeader
+        title={t('admin.loginSettings')}
+        subtitle={t('admin.loginSettingsDesc')}
+        actions={
+          <Button
+            variant="contained"
+            startIcon={<Save size={18} />}
+            onClick={handleSave}
+            disabled={saving}
+          >
+            {saving ? t('admin.saving') : t('admin.saveSettings')}
+          </Button>
+        }
+      />
 
       {error && (
-        <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError('')}>
+        <Alert severity="error" sx={{ mb: 3, borderRadius: 3 }} onClose={() => setError('')}>
           {error}
         </Alert>
       )}
-
       {success && (
-        <Alert severity="success" sx={{ mb: 3 }} onClose={() => setSuccess('')}>
+        <Alert severity="success" sx={{ mb: 3, borderRadius: 3 }} onClose={() => setSuccess('')}>
           {success}
         </Alert>
       )}
 
-      <Card>
-        <CardContent>
-          <Stack spacing={3}>
-            {/* 邮箱验证开关 */}
-            <Box>
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={settings.emailVerificationEnabled}
-                    onChange={(e) =>
-                      setSettings({ ...settings, emailVerificationEnabled: e.target.checked })
-                    }
-                  />
-                }
-                label={t('admin.enableEmailVerification')}
-              />
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                {t('admin.emailVerificationHelper')}
+      <Stack spacing={3}>
+        {/* Verification Toggle Card */}
+        <Card
+          sx={{
+            backgroundColor: theme.palette.surfaceContainerLow,
+            borderColor: theme.palette.outlineVariant,
+          }}
+        >
+          <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+            <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1.5 }}>
+              <ShieldCheck size={20} color={theme.palette.primary.main} />
+              <Typography variant="h6" sx={{ fontWeight: 600 }}>
+                {t('admin.enableEmailVerification')}
               </Typography>
-            </Box>
+            </Stack>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={settings.emailVerificationEnabled}
+                  onChange={(e) =>
+                    setSettings({ ...settings, emailVerificationEnabled: e.target.checked })
+                  }
+                />
+              }
+              label={t('admin.enableEmailVerification')}
+            />
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+              {t('admin.emailVerificationHelper')}
+            </Typography>
+          </CardContent>
+        </Card>
 
-            <Divider />
-
-            {/* Resend 邮件配置 */}
-            <Box>
-              <Typography variant="h6" sx={{ mb: 2 }}>
+        {/* Resend Config Card */}
+        <Card
+          sx={{
+            backgroundColor: theme.palette.surfaceContainerLow,
+            borderColor: theme.palette.outlineVariant,
+          }}
+        >
+          <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+            <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 2 }}>
+              <Mail size={20} color={theme.palette.primary.main} />
+              <Typography variant="h6" sx={{ fontWeight: 600 }}>
                 Resend 邮件服务配置
               </Typography>
-              <Alert severity="info" sx={{ mb: 2 }}>
-                使用 Resend 发送注册验证码与系统邮件。API Key 与发件地址也可通过服务端环境变量 RESEND_API_KEY / EMAIL_FROM 配置。
-              </Alert>
+            </Stack>
 
-              <Stack spacing={2}>
+            <Alert severity="info" sx={{ mb: 2.5, borderRadius: 2.5 }}>
+              使用 Resend 发送注册验证码与系统邮件。API Key 与发件地址也可通过服务端 `.env` 环境变量 `RESEND_API_KEY` / `EMAIL_FROM` 配置。
+            </Alert>
+
+            <Stack spacing={2}>
+              <TextField
+                label="Resend API Key"
+                type="password"
+                value={settings.resend?.apiKey || ''}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    resend: { ...settings.resend!, apiKey: e.target.value },
+                  })
+                }
+                placeholder="re_xxxxxxxx..."
+                fullWidth
+                helperText="留空则回退读取环境变量 RESEND_API_KEY"
+              />
+
+              <TextField
+                label="发件人地址 (From)"
+                value={settings.resend?.from || ''}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    resend: { ...settings.resend!, from: e.target.value },
+                  })
+                }
+                placeholder="noreply@yourdomain.com"
+                fullWidth
+                helperText="需为在 Resend 控制台验证通过的域名邮箱（或环境变量 EMAIL_FROM）"
+              />
+
+              <TextField
+                label="品牌名称 (Brand Name)"
+                value={settings.resend?.brandName || ''}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    resend: { ...settings.resend!, brandName: e.target.value },
+                  })
+                }
+                placeholder="Phantom Mock"
+                fullWidth
+                helperText="显示在邮件标题与正文中的站点名称"
+              />
+
+              <Divider sx={{ my: 1 }} />
+
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
                 <TextField
-                  label="Resend API Key"
-                  type="password"
-                  value={settings.resend?.apiKey || ''}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      resend: { ...settings.resend!, apiKey: e.target.value },
-                    })
-                  }
-                  placeholder="re_xxxxxxxx..."
-                  fullWidth
-                  helperText="留空则回退读取环境变量 RESEND_API_KEY"
+                  size="small"
+                  label="测试收件邮箱"
+                  value={testEmailTo}
+                  onChange={(e) => setTestEmailTo(e.target.value)}
+                  placeholder="you@example.com"
+                  sx={{ flex: 1 }}
                 />
-
-                <TextField
-                  label="发件人地址 (From)"
-                  value={settings.resend?.from || ''}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      resend: { ...settings.resend!, from: e.target.value },
-                    })
-                  }
-                  placeholder="noreply@yourdomain.com"
-                  fullWidth
-                  helperText="需为在 Resend 控制台验证通过的域名邮箱"
-                />
-
-                <TextField
-                  label="品牌名称 (Brand Name)"
-                  value={settings.resend?.brandName || ''}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      resend: { ...settings.resend!, brandName: e.target.value },
-                    })
-                  }
-                  placeholder="Phantom Mock"
-                  fullWidth
-                  helperText="显示在邮件标题与正文中的站点名称"
-                />
-
-                <Stack direction="row" spacing={1.5} alignItems="center">
-                  <TextField
-                    size="small"
-                    label="测试收件邮箱"
-                    value={testEmailTo}
-                    onChange={(e) => setTestEmailTo(e.target.value)}
-                    placeholder="you@example.com"
-                    sx={{ flex: 1 }}
-                  />
-                  <Button
-                    variant="outlined"
-                    disabled={testingEmail || !testEmailTo.trim()}
-                    onClick={async () => {
-                      setTestingEmail(true);
-                      setError('');
-                      setSuccess('');
-                      try {
-                        await axios.post(
-                          '/api/settings/test-email',
-                          { to: testEmailTo.trim() },
-                          { headers: { Authorization: `Bearer ${token}` } },
-                        );
-                        setSuccess('测试邮件已发送，请查收！');
-                      } catch (err: any) {
-                        setError(err.response?.data?.error || '测试邮件发送失败');
-                      } finally {
-                        setTestingEmail(false);
-                      }
-                    }}
-                  >
-                    {testingEmail ? '发送中...' : '发送测试邮件'}
-                  </Button>
-                </Stack>
+                <Button
+                  variant="outlined"
+                  startIcon={<Send size={16} />}
+                  disabled={testingEmail || !testEmailTo.trim()}
+                  onClick={handleSendTestEmail}
+                >
+                  {testingEmail ? '发送中...' : '发送测试邮件'}
+                </Button>
               </Stack>
-            </Box>
+            </Stack>
+          </CardContent>
+        </Card>
 
-            <Divider />
+        {/* Upstream Timeout Config Card */}
+        <Card
+          sx={{
+            backgroundColor: theme.palette.surfaceContainerLow,
+            borderColor: theme.palette.outlineVariant,
+          }}
+        >
+          <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+            <Typography variant="h6" sx={{ fontWeight: 600, mb: 1.5 }}>
+              上游转发超时配置
+            </Typography>
+            <TextField
+              fullWidth
+              type="number"
+              label="上游最大响应时长（秒）"
+              value={Math.round((settings.upstreamTimeoutMs ?? 180000) / 1000)}
+              onChange={(e) => {
+                const sec = Math.max(5, Number(e.target.value) || 180);
+                setSettings({ ...settings, upstreamTimeoutMs: sec * 1000 });
+              }}
+              inputProps={{ min: 5, max: 3600 }}
+              helperText="等待上游返回首包或完整响应的最大时长（默认 180 秒）。流式请求超过 2 秒未返回会自动发送 SSE keepalive 垫着客户端防止网关超时。"
+            />
+          </CardContent>
+        </Card>
 
-            {/* 联系支持配置 */}
-            <Box>
-              <Typography variant="h6" sx={{ mb: 2 }}>
+        {/* Support Email Card */}
+        <Card
+          sx={{
+            backgroundColor: theme.palette.surfaceContainerLow,
+            borderColor: theme.palette.outlineVariant,
+          }}
+        >
+          <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+            <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 2 }}>
+              <LifeBuoy size={20} color={theme.palette.primary.main} />
+              <Typography variant="h6" sx={{ fontWeight: 600 }}>
                 {t('admin.supportEmailConfig', '联系支持配置')}
               </Typography>
-              <TextField
-                fullWidth
-                label={t('admin.supportEmailLabel', '联系支持邮箱')}
-                type="email"
-                value={settings.supportEmail || ''}
-                onChange={(e) => setSettings({ ...settings, supportEmail: e.target.value })}
-                helperText={t('admin.supportEmailHelper', '用于用户在遇到问题时联系支持团队')}
-                placeholder={t('admin.supportEmailPlaceholder', 'support@example.com')}
-              />
-            </Box>
-
-            <Divider />
-
-            {/* 模板说明 */}
-            <Box>
-              <Typography variant="h6" sx={{ mb: 1 }}>
-                {t('admin.templateInstructions')}
-              </Typography>
-              
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                <Typography variant="body2">
-                  {t('admin.templateImportant')}
-                </Typography>
-              </Alert>
-
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                {t('admin.templateVariables')}
-              </Typography>
-              <Box
-                component="pre"
-                sx={{
-                  p: 2,
-                  bgcolor: 'background.default',
-                  borderRadius: 1,
-                  fontSize: '0.875rem',
-                  overflow: 'auto',
-                }}
-              >
-                {`{{to_email}} - 收件人邮箱（必须在EmailJS模板的"To Email"字段中使用此变量）
-{{to_name}} - 收件人名称
-{{verification_code}} - 验证码`}
-              </Box>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                {t('admin.templateExample')}
-              </Typography>
-              <Box
-                component="pre"
-                sx={{
-                  p: 2,
-                  bgcolor: 'background.default',
-                  borderRadius: 1,
-                  fontSize: '0.875rem',
-                  overflow: 'auto',
-                }}
-              >
-                {`您好 {{to_name}}，
-
-您的验证码是：{{verification_code}}
-
-验证码有效期为 5 分钟，请尽快完成验证。
-
-如果这不是您的操作，请忽略此邮件。`}
-              </Box>
-            </Box>
-          </Stack>
-        </CardContent>
-      </Card>
-
-      <Box sx={{ mt: 3, display: 'flex', justifyContent: 'flex-end', gap: 2 }}>
-        <Button variant="outlined" onClick={() => navigate('/console/dashboard')}>
-          {t('admin.back')}
-        </Button>
-        <Button variant="contained" onClick={handleSave} disabled={saving}>
-          {saving ? t('admin.saving') : t('admin.saveSettings')}
-        </Button>
-      </Box>
-    </Container>
+            </Stack>
+            <TextField
+              fullWidth
+              label={t('admin.supportEmailLabel', '联系支持邮箱')}
+              type="email"
+              value={settings.supportEmail || ''}
+              onChange={(e) => setSettings({ ...settings, supportEmail: e.target.value })}
+              helperText={t('admin.supportEmailHelper', '用于用户在遇到问题时联系支持团队')}
+              placeholder={t('admin.supportEmailPlaceholder', 'support@example.com')}
+            />
+          </CardContent>
+        </Card>
+      </Stack>
+    </Box>
   );
 }

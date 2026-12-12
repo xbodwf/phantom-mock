@@ -33,6 +33,7 @@ import { AdminNotificationsPage } from './pages/AdminNotificationsPage';
 import { AdminRedeemCodesPage } from './pages/AdminRedeemCodesPage';
 import { AdminProvidersPage } from './pages/AdminProvidersPage';
 import { AdminNodesPage } from './pages/AdminNodesPage';
+import { AdminLogsPage } from './pages/AdminLogsPage';
 import AdminBackupPage from './pages/AdminBackupPage';
 import { ModelMarketplace } from './pages/ModelMarketplace';
 import ModelManager from './components/ModelManager';
@@ -330,6 +331,16 @@ function AppContent() {
                 <ProtectedRoute requiredRole="admin">
                   <AdminLayout>
                     <AdminSettingsPage />
+                  </AdminLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/console/logs"
+              element={
+                <ProtectedRoute requiredRole="admin">
+                  <AdminLayout>
+                    <AdminLogsPage />
                   </AdminLayout>
                 </ProtectedRoute>
               }

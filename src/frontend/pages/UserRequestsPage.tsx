@@ -1,21 +1,17 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import {
-  Container,
-  Box,
-  Typography,
-  Card,
-  CardContent,
-  Chip,
-} from '@mui/material';
+import { Box, Card, CardContent, Chip, useTheme } from '@mui/material';
+import { Radio } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useServer } from '../contexts/ServerContext';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { PageHeader } from '../components/ui/PageHeader';
 import RequestList from '../components/RequestList';
 
 export function UserRequestsPage() {
   const navigate = useNavigate();
+  const theme = useTheme();
   const { user, token } = useAuth();
   const { t } = useTranslation();
   const { connected, connectWebSocket, disconnectWebSocket } = useServer();
@@ -26,10 +22,8 @@ export function UserRequestsPage() {
       return;
     }
 
-    // 进入页面时连接 WebSocket
     connectWebSocket();
 
-    // 离开页面时断开 WebSocket
     return () => {
       disconnectWebSocket();
     };
@@ -40,28 +34,31 @@ export function UserRequestsPage() {
   }
 
   return (
-    <Container maxWidth="lg" sx={{ py: 4 }}>
-      <Box sx={{ mb: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Box>
-          <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>
-            {t('nav.requests')}
-          </Typography>
-          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-            {t('requests.description')}
-          </Typography>
-        </Box>
-        <Chip
-          label={connected ? t('common.active') : t('common.disabled')}
-          color={connected ? 'success' : 'default'}
-          variant="outlined"
-        />
-      </Box>
+    <Box>
+      <PageHeader
+        title={t('nav.requests')}
+        subtitle={t('requests.description')}
+        actions={
+          <Chip
+            icon={<Radio size={14} />}
+            label={connected ? t('common.active') : t('common.disabled')}
+            color={connected ? 'success' : 'default'}
+            variant={connected ? 'filled' : 'outlined'}
+            size="small"
+          />
+        }
+      />
 
-      <Card>
-        <CardContent>
+      <Card
+        sx={{
+          backgroundColor: theme.palette.surfaceContainerLow,
+          borderColor: theme.palette.outlineVariant,
+        }}
+      >
+        <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
           <RequestList />
         </CardContent>
       </Card>
-    </Container>
+    </Box>
   );
 }

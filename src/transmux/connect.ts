@@ -11,7 +11,8 @@ import axios from 'axios';
 import { resolveForwardUrl, getEffectiveApiKey } from '../forwarder.js';
 import { selectModelTarget, applyModelTarget } from '../forwarding/targets.js';
 import { endpointForTarget, buildForwardHeaders } from '../forwarding/urlAndHeaders.js';
-import { getProviderById } from '../storage.js';
+import { getProviderById, getUpstreamTimeoutMs } from '../storage.js';
+import { recordErrorEvent, redactSecrets } from '../logging/logStore.js';
 import type { TransmuxProtocol, TransmuxAdapter } from './types.js';
 import { transmuxCall, transmuxStream, type StreamDataInfo, type TransmuxTarget } from './pipeline.js';
 import { getAdapter } from './registry.js';
@@ -123,13 +124,23 @@ export async function transmuxForward(opts: TransmuxForwardOptions): Promise<Tra
         : { ...opts.body, model: target.model };
       const response = await axios.post(target.url, forwardBody, {
         headers: target.headers,
-        timeout: 120000,
+        timeout: getUpstreamTimeoutMs(),
         responseType: 'json',
       });
       return { success: true, response: response.data };
     } catch (error: any) {
-      const msg = error?.response?.data?.error?.message || error?.message || 'Unknown error';
-      return { success: false, error: { error: { message: msg, type: 'api_error', code: 'forwarding_failed' } } };
+      const upstreamStatus = error?.response?.status;
+      const rawMsg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || 'Unknown error';
+      const msg = redactSecrets(typeof rawMsg === 'string' ? rawMsg : JSON.stringify(rawMsg));
+      recordErrorEvent({
+        source: 'transmux_passthrough',
+        message: msg,
+        stack: error?.stack,
+        model: opts.requestedModel,
+        upstreamStatus,
+        upstreamBody: typeof error?.response?.data === 'string' ? error.response.data : JSON.stringify(error?.response?.data || ''),
+      });
+      return { success: false, error: { error: { message: msg, type: 'upstream_error', code: 'forwarding_failed', status: upstreamStatus } } };
     }
   }
 
@@ -151,7 +162,93 @@ export async function transmuxForward(opts: TransmuxForwardOptions): Promise<Tra
   }
 }
 
-/** 流式转发；失败时返回 false（不写响应，由路由决定人工回复回退） */
+async function readUpstreamErrorDetail(error: any): Promise<string> {
+  if (!error?.response?.data) return '';
+  if (typeof error.response.data.on === 'function') {
+    return await new Promise<string>((resolve) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      error.response.data.on('data', (c: Buffer) => {
+        if (total < 16384) {
+          chunks.push(c);
+          total += c.length;
+        }
+      });
+      error.response.data.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      error.response.data.on('error', () => resolve(''));
+    });
+  }
+  return typeof error.response.data === 'string'
+    ? error.response.data
+    : JSON.stringify(error.response.data);
+}
+
+async function sendSanitizedUpstreamStreamError(
+  error: any,
+  res: Response,
+  targetUrl: string,
+  modelId: string,
+): Promise<void> {
+  const detail = await readUpstreamErrorDetail(error);
+  const safeUrl = redactSecrets(targetUrl);
+  const safeDetail = redactSecrets(detail);
+  const upstreamStatus: number = error?.response?.status || (error?.code === 'ECONNABORTED' ? 504 : 502);
+
+  let parsedMessage = error?.message || 'Upstream request failed';
+  let parsedDetails: any = undefined;
+  if (safeDetail) {
+    try {
+      const parsed = JSON.parse(safeDetail);
+      parsedDetails = parsed;
+      parsedMessage =
+        parsed?.error?.message ||
+        parsed?.message ||
+        (Array.isArray(parsed) && parsed[0]?.error?.message) ||
+        safeDetail.slice(0, 800);
+    } catch {
+      parsedMessage = safeDetail.slice(0, 800);
+    }
+  }
+  const safeMessage = redactSecrets(String(parsedMessage));
+
+  console.error(`[Transmux] stream forward failed (${upstreamStatus}) ${safeUrl}:`, safeMessage);
+  recordErrorEvent({
+    source: 'transmux_stream',
+    message: safeMessage,
+    stack: error?.stack,
+    model: modelId,
+    upstreamStatus,
+    upstreamBody: safeDetail,
+  });
+
+  if (res.writableEnded) return;
+
+  const errorPayload = {
+    error: {
+      message: safeMessage,
+      type: 'upstream_error',
+      code: upstreamStatus === 504 ? 'upstream_timeout' : 'upstream_error',
+      status: upstreamStatus,
+      ...(parsedDetails?.error?.status ? { upstream_status_text: parsedDetails.error.status } : {}),
+    },
+  };
+
+  if (!res.headersSent) {
+    res.status(upstreamStatus).json(errorPayload);
+    return;
+  }
+
+  // Already flushed SSE headers (e.g. via keepalive): emit SSE error event + [DONE]
+  try {
+    res.write(`data: ${JSON.stringify(errorPayload)}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  } catch {
+    // ignore closed socket
+  }
+}
+
+/** 流式转发；未配置目标时返回 false（由路由决定人工回复回退）；上游已发起请求并报错时直接回传脱敏后的真实上游错误并返回 true */
 export async function transmuxForwardStream(
   opts: TransmuxForwardOptions,
   res: Response,
@@ -166,7 +263,7 @@ export async function transmuxForwardStream(
     const forwardBody = target.protocol === 'google'
       ? (() => { const { model: _m, ...rest } = opts.body || {}; return rest; })()
       : { ...opts.body, model: target.model };
-    return passthroughStream(target, forwardBody, res, onStreamData);
+    return passthroughStream(target, forwardBody, res, opts.requestedModel, onStreamData);
   }
 
   try {
@@ -179,21 +276,8 @@ export async function transmuxForwardStream(
     }, res, onStreamData);
     return true;
   } catch (error: any) {
-    let detail = '';
-    if (error?.response?.data) {
-      if (typeof error.response.data.on === 'function') {
-        detail = await new Promise<string>((resolve) => {
-          const chunks: Buffer[] = [];
-          error.response.data.on('data', (c: Buffer) => chunks.push(c));
-          error.response.data.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-          error.response.data.on('error', () => resolve(''));
-        });
-      } else {
-        detail = typeof error.response.data === 'string' ? error.response.data : JSON.stringify(error.response.data);
-      }
-    }
-    console.error(`[Transmux] stream forward failed (${error?.response?.status ?? 'ERR'}) ${target.url.replace(/([?&]key=)[^&]+/gi, '$1***')}:`, error?.message, detail.slice(0, 800));
-    return false;
+    await sendSanitizedUpstreamStreamError(error, res, target.url, opts.requestedModel);
+    return true;
   }
 }
 
@@ -202,27 +286,66 @@ async function passthroughStream(
   target: TransmuxTarget,
   forwardBody: any,
   res: Response,
+  requestedModel: string,
   onStreamData?: (info: StreamDataInfo) => void,
 ): Promise<boolean> {
+  const effectiveTimeout = getUpstreamTimeoutMs();
+  let clientClosed = false;
+  let upstreamResponse: any = null;
+  let keepaliveInterval: NodeJS.Timeout | null = null;
+  let earlyHeaderTimer: NodeJS.Timeout | null = null;
+
+  const ensureSseHeaders = () => {
+    if (!res.headersSent) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+    }
+  };
+
+  const stopKeepalive = () => {
+    if (earlyHeaderTimer) {
+      clearTimeout(earlyHeaderTimer);
+      earlyHeaderTimer = null;
+    }
+    if (keepaliveInterval) {
+      clearInterval(keepaliveInterval);
+      keepaliveInterval = null;
+    }
+  };
+
+  res.on('close', () => {
+    clientClosed = true;
+    stopKeepalive();
+    upstreamResponse?.data?.destroy?.();
+  });
+
+  earlyHeaderTimer = setTimeout(() => {
+    if (clientClosed) return;
+    ensureSseHeaders();
+    res.write(': keepalive\n\n');
+    keepaliveInterval = setInterval(() => {
+      if (clientClosed) {
+        stopKeepalive();
+        return;
+      }
+      res.write(': keepalive\n\n');
+    }, 10000);
+  }, 2000);
+
   try {
     const response = await axios.post(target.url, forwardBody, {
       headers: target.headers,
-      timeout: 120000,
+      timeout: effectiveTimeout,
       responseType: 'stream',
       maxContentLength: Infinity,
       maxBodyLength: Infinity,
     });
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-
-    let clientClosed = false;
-    res.on('close', () => {
-      clientClosed = true;
-      response.data?.destroy?.();
-    });
+    upstreamResponse = response;
+    stopKeepalive();
+    ensureSseHeaders();
 
     response.data.on('data', (chunk: Buffer) => {
       if (clientClosed) return;
@@ -275,10 +398,9 @@ async function passthroughStream(
     });
     return true;
   } catch (error: any) {
-    const safeUrl = target.url.replace(/([?&]key=)[^&]+/gi, '$1***');
-    const status = error?.response?.status;
-    console.error(`[Transmux] passthrough stream failed (${status ?? 'ERR'}) ${safeUrl}:`, error?.message);
-    return false;
+    stopKeepalive();
+    await sendSanitizedUpstreamStreamError(error, res, target.url, requestedModel);
+    return true;
   }
 }
 
@@ -338,7 +460,7 @@ export async function transmuxImageForward(opts: TransmuxMediaForwardOptions): P
       const { 'Content-Type': _ct, 'content-type': _ctLower, ...uploadHeaders } = target.headers;
       response = await axios.post(target.url, form, {
         headers: uploadHeaders,
-        timeout: 120000,
+        timeout: getUpstreamTimeoutMs(),
         maxContentLength: Infinity,
         maxBodyLength: Infinity,
       });
@@ -346,7 +468,7 @@ export async function transmuxImageForward(opts: TransmuxMediaForwardOptions): P
       const upstreamBody = toImage(ir);
       response = await axios.post(target.url, upstreamBody, {
         headers: target.headers,
-        timeout: 120000,
+        timeout: getUpstreamTimeoutMs(),
       });
     }
 
@@ -375,7 +497,7 @@ export async function transmuxEmbeddingForward(opts: TransmuxMediaForwardOptions
 
     const ir = parse(opts.body, { requestedModel: opts.requestedModel, forwardModel: target.model });
     const upstreamBody = to(ir);
-    const response = await axios.post(target.url, upstreamBody, { headers: target.headers, timeout: 120000 });
+    const response = await axios.post(target.url, upstreamBody, { headers: target.headers, timeout: getUpstreamTimeoutMs() });
     const irResponse = from(response.data, opts.requestedModel);
     return { success: true, response: serialize(irResponse, opts.requestedModel) };
   } catch (error: any) {
@@ -400,7 +522,7 @@ export async function transmuxRerankForward(opts: TransmuxMediaForwardOptions): 
 
     const ir = parse(opts.body, { requestedModel: opts.requestedModel, forwardModel: target.model });
     const upstreamBody = to(ir);
-    const response = await axios.post(target.url, upstreamBody, { headers: target.headers, timeout: 60000 });
+    const response = await axios.post(target.url, upstreamBody, { headers: target.headers, timeout: getUpstreamTimeoutMs() });
     const irResponse = from(response.data, opts.requestedModel);
     return { success: true, response: serialize(irResponse, opts.requestedModel) };
   } catch (error: any) {

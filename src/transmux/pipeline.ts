@@ -14,6 +14,7 @@ import { getAdapter } from './registry.js';
 import { openaiAdapter } from './adapters/openai.js';
 import { anthropicAdapter } from './adapters/anthropic.js';
 import { googleAdapter } from './adapters/google.js';
+import { getUpstreamTimeoutMs } from '../storage.js';
 
 import { registerAdapter } from './registry.js';
 
@@ -72,8 +73,9 @@ const defaultTarget: TransmuxTarget = {
 export async function transmuxCall(
   target: TransmuxTarget,
   request: TransmuxRequest,
-  timeoutMs = 120000,
+  timeoutMs?: number,
 ): Promise<TransmuxCallResult> {
+  const effectiveTimeout = timeoutMs ?? getUpstreamTimeoutMs();
   const adapter = getAdapter(target.protocol);
 
   try {
@@ -103,7 +105,7 @@ export async function transmuxCall(
 
     const axiosConfig: any = {
       headers: target.headers,
-      timeout: timeoutMs,
+      timeout: effectiveTimeout,
       responseType: 'json',
     };
 
@@ -174,26 +176,72 @@ export async function transmuxStream(
     stream: true,
   };
 
-  const response = await axios.post(target.url, upstreamBody, {
-    headers: target.headers,
-    timeout: 120000,
-    responseType: 'stream',
-    maxContentLength: Infinity,
-    maxBodyLength: Infinity,
-  });
-
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-
+  const effectiveTimeout = getUpstreamTimeoutMs();
   let clientClosed = false;
+  let upstreamResponse: any = null;
+  let keepaliveInterval: NodeJS.Timeout | null = null;
+  let earlyHeaderTimer: NodeJS.Timeout | null = null;
+
+  const ensureSseHeaders = () => {
+    if (!res.headersSent) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+    }
+  };
+
+  const stopKeepalive = () => {
+    if (earlyHeaderTimer) {
+      clearTimeout(earlyHeaderTimer);
+      earlyHeaderTimer = null;
+    }
+    if (keepaliveInterval) {
+      clearInterval(keepaliveInterval);
+      keepaliveInterval = null;
+    }
+  };
+
   res.on('close', () => {
     clientClosed = true;
-    if (response.data && typeof response.data.destroy === 'function') {
-      response.data.destroy();
+    stopKeepalive();
+    if (upstreamResponse?.data && typeof upstreamResponse.data.destroy === 'function') {
+      upstreamResponse.data.destroy();
     }
   });
+
+  // 若上游超过 2s 未响应，提前下发 SSE 响应头与 keepalive 空注释垫着客户端，避免网关/客户端超时
+  earlyHeaderTimer = setTimeout(() => {
+    if (clientClosed) return;
+    ensureSseHeaders();
+    res.write(': keepalive\n\n');
+    keepaliveInterval = setInterval(() => {
+      if (clientClosed) {
+        stopKeepalive();
+        return;
+      }
+      res.write(': keepalive\n\n');
+    }, 10000);
+  }, 2000);
+
+  let response: any;
+  try {
+    response = await axios.post(target.url, upstreamBody, {
+      headers: target.headers,
+      timeout: effectiveTimeout,
+      responseType: 'stream',
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity,
+    });
+    upstreamResponse = response;
+  } catch (err) {
+    stopKeepalive();
+    throw err;
+  }
+
+  stopKeepalive();
+  ensureSseHeaders();
 
   const streamState: StreamState = adapter.createStreamState();
   const entryState: EntryStreamState = entryAdapter.createEntryState();

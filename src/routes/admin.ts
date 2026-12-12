@@ -1,5 +1,12 @@
 import { Router, Response, NextFunction } from 'express';
 import { authMiddleware, adminMiddleware, AuthRequest } from '../middleware.js';
+import {
+  getRecentLogs,
+  clearLogs,
+  getErrorEvents,
+  clearErrorEvents,
+  subscribeLogs,
+} from '../logging/logStore.js';
 import { generateNodeToken } from '../auth.js';
 import { isNodeConnected } from '../reverseWebSocket.js';
 import {
@@ -940,6 +947,71 @@ router.delete('/node-groups/:id', authMiddleware, adminMiddleware, async (req: A
  console.error('[Delete Node Group Error]', error);
  res.status(500).json({ error: 'Failed to delete node group' });
  }
+});
+
+/**
+ * 实时日志快照
+ */
+router.get('/logs', authMiddleware, adminMiddleware, (req: AuthRequest, res: Response) => {
+  const limit = Number(req.query.limit) || 300;
+  const level = typeof req.query.level === 'string' ? req.query.level : 'all';
+  res.json({ logs: getRecentLogs(limit, level) });
+});
+
+/**
+ * 清空实时日志
+ */
+router.delete('/logs', authMiddleware, adminMiddleware, (_req: AuthRequest, res: Response) => {
+  clearLogs();
+  res.json({ success: true });
+});
+
+/**
+ * 实时日志 SSE 流
+ */
+router.get('/logs/stream', authMiddleware, adminMiddleware, (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const initial = getRecentLogs(100, 'all');
+  res.write(`event: init\ndata: ${JSON.stringify(initial)}\n\n`);
+
+  const heartbeat = setInterval(() => {
+    res.write(': keepalive\n\n');
+  }, 15000);
+
+  const unsubscribe = subscribeLogs(
+    (entry) => {
+      res.write(`event: log\ndata: ${JSON.stringify(entry)}\n\n`);
+    },
+    (errEntry) => {
+      res.write(`event: error_event\ndata: ${JSON.stringify(errEntry)}\n\n`);
+    }
+  );
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+});
+
+/**
+ * 独立报错分析列表
+ */
+router.get('/errors', authMiddleware, adminMiddleware, (req: AuthRequest, res: Response) => {
+  const limit = Number(req.query.limit) || 100;
+  res.json({ errors: getErrorEvents(limit) });
+});
+
+/**
+ * 清空报错分析列表
+ */
+router.delete('/errors', authMiddleware, adminMiddleware, (_req: AuthRequest, res: Response) => {
+  clearErrorEvents();
+  res.json({ success: true });
 });
 
 export default router;

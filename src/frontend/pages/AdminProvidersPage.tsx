@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  Container,
   Box,
   Card,
   CardContent,
@@ -23,7 +22,6 @@ import {
   Chip,
   IconButton,
   Alert,
-  Tooltip,
   Select,
   MenuItem,
   FormControl,
@@ -34,26 +32,41 @@ import {
   AccordionSummary,
   AccordionDetails,
   Divider,
+  useTheme,
+  useMediaQuery,
 } from '@mui/material';
-import { Edit2, Trash2, Plus, Key, ChevronDown, Search, Link, Settings } from 'lucide-react';
+import {
+  Edit2,
+  Trash2,
+  Plus,
+  Key,
+  ChevronDown,
+  Link as LinkIcon,
+  Server,
+  CheckCircle2,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { PageHeader } from '../components/ui/PageHeader';
+import { StatCard } from '../components/ui/StatCard';
+import { SearchField } from '../components/ui/SearchField';
 import axios from 'axios';
 import type { Provider, ProviderApiKey } from '../types';
 
 export function AdminProvidersPage() {
   const navigate = useNavigate();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const { user, token } = useAuth();
   const { t } = useTranslation();
+
   const [providers, setProviders] = useState<Provider[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-
-  // 搜索
   const [searchText, setSearchText] = useState('');
 
-  // Provider 对话框
+  // Provider dialog
   const [showProviderDialog, setShowProviderDialog] = useState(false);
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
   const [providerForm, setProviderForm] = useState({
@@ -66,7 +79,7 @@ export function AdminProvidersPage() {
     api_base_url: '',
   });
 
-  // Key 对话框
+  // Key dialog
   const [showKeyDialog, setShowKeyDialog] = useState(false);
   const [keyProviderId, setKeyProviderId] = useState<string>('');
   const [editingKey, setEditingKey] = useState<ProviderApiKey | null>(null);
@@ -98,7 +111,6 @@ export function AdminProvidersPage() {
     }
   };
 
-  // Provider 操作
   const handleCreateProvider = () => {
     setEditingProvider(null);
     setProviderForm({
@@ -170,7 +182,6 @@ export function AdminProvidersPage() {
     }
   };
 
-  // Key 操作
   const handleAddKey = (providerId: string) => {
     setKeyProviderId(providerId);
     setEditingKey(null);
@@ -189,7 +200,7 @@ export function AdminProvidersPage() {
     setKeyForm({
       id: key.id,
       name: key.name,
-      key: '', // 不显示原 key
+      key: '',
       enabled: key.enabled,
     });
     setShowKeyDialog(true);
@@ -238,112 +249,136 @@ export function AdminProvidersPage() {
     }
   };
 
-  // 过滤
-  const filteredProviders = providers.filter(p =>
-    p.name.toLowerCase().includes(searchText.toLowerCase()) ||
-    p.slug.toLowerCase().includes(searchText.toLowerCase()) ||
-    p.id.toLowerCase().includes(searchText.toLowerCase())
+  const filteredProviders = providers.filter(
+    (p) =>
+      p.name.toLowerCase().includes(searchText.toLowerCase()) ||
+      p.slug.toLowerCase().includes(searchText.toLowerCase()) ||
+      p.id.toLowerCase().includes(searchText.toLowerCase())
   );
+
+  const totalKeys = providers.reduce((acc, p) => acc + (p.keys?.length || 0), 0);
+  const activeProviders = providers.filter((p) => p.enabled).length;
 
   if (loading) {
     return <LoadingSpinner />;
   }
 
   return (
-    <Container maxWidth="lg" sx={{ py: 4 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4, flexWrap: 'wrap', gap: 2 }}>
-        <Box>
-          <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>
-            {t('providers.title')}
-          </Typography>
-          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-            {t('providers.description')}
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={2}>
-          <Button variant="outlined" onClick={() => navigate('/console/dashboard')}>
-            {t('admin.backToDashboard')}
-          </Button>
+    <Box>
+      <PageHeader
+        title={t('providers.title')}
+        subtitle={t('providers.description')}
+        actions={
           <Button variant="contained" startIcon={<Plus size={18} />} onClick={handleCreateProvider}>
             {t('providers.createButton')}
           </Button>
-        </Stack>
-      </Box>
+        }
+      />
 
       {error && (
-        <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError('')}>
+        <Alert severity="error" sx={{ mb: 3, borderRadius: 3 }} onClose={() => setError('')}>
           {error}
         </Alert>
       )}
-
       {success && (
-        <Alert severity="success" sx={{ mb: 3 }} onClose={() => setSuccess('')}>
+        <Alert severity="success" sx={{ mb: 3, borderRadius: 3 }} onClose={() => setSuccess('')}>
           {success}
         </Alert>
       )}
 
-      <Card>
-        <CardContent>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' },
+          gap: 2,
+          mb: 3,
+        }}
+      >
+        <StatCard
+          label={t('providers.title')}
+          value={providers.length}
+          icon={<Server size={20} />}
+        />
+        <StatCard
+          label={t('common.active')}
+          value={activeProviders}
+          icon={<CheckCircle2 size={20} />}
+        />
+        <StatCard
+          label={t('providers.keys.title')}
+          value={totalKeys}
+          icon={<Key size={20} />}
+        />
+      </Box>
+
+      <Card
+        sx={{
+          backgroundColor: theme.palette.surfaceContainerLow,
+          borderColor: theme.palette.outlineVariant,
+        }}
+      >
+        <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
           <Box sx={{ mb: 3 }}>
-            <TextField
-              fullWidth
-              placeholder={t('common.search')}
+            <SearchField
               value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              InputProps={{
-                startAdornment: <Search size={18} style={{ marginRight: 8 }} />,
-              }}
+              onChange={setSearchText}
+              placeholder={t('common.search')}
               size="small"
             />
           </Box>
 
           {filteredProviders.length === 0 ? (
-            <Typography sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
+            <Typography sx={{ textAlign: 'center', py: 5, color: 'text.secondary' }}>
               {t('providers.noProviders')}
             </Typography>
           ) : (
-            <Stack spacing={2}>
+            <Stack spacing={1.5}>
               {filteredProviders.map((provider) => (
-                <Accordion key={provider.id} defaultExpanded={false}>
-                  <AccordionSummary 
+                <Accordion
+                  key={provider.id}
+                  defaultExpanded={false}
+                  disableGutters
+                  sx={{
+                    backgroundColor: theme.palette.surfaceContainer,
+                    border: `1px solid ${theme.palette.outlineVariant}`,
+                    borderRadius: '16px !important',
+                    '&:before': { display: 'none' },
+                    boxShadow: 'none',
+                  }}
+                >
+                  <AccordionSummary
                     expandIcon={<ChevronDown size={20} />}
                     sx={{
+                      px: 2.5,
+                      py: 1,
                       '& .MuiAccordionSummary-content': {
                         flexWrap: 'wrap',
                         gap: 1,
+                        alignItems: 'center',
                       },
                     }}
                   >
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
-                      <Typography sx={{ fontWeight: 600 }}>
-                        {provider.name}
-                      </Typography>
-                      <Chip
-                        label={provider.slug}
-                        size="small"
-                        variant="outlined"
-                        color="primary"
-                      />
-                      <Chip
-                        label={provider.api_type}
-                        size="small"
-                        variant="outlined"
-                      />
-                      <Chip
-                        label={provider.enabled ? t('common.active') : t('common.disabled')}
-                        size="small"
-                        color={provider.enabled ? 'success' : 'error'}
-                      />
-                      <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                        ({provider.keys?.length || 0} {t('providers.keys.title').toLowerCase()})
-                      </Typography>
-                    </Box>
+                    <Typography sx={{ fontWeight: 600 }}>{provider.name}</Typography>
+                    <Chip label={provider.slug} size="small" variant="outlined" color="primary" />
+                    <Chip label={provider.api_type} size="small" variant="outlined" />
+                    <Chip
+                      label={provider.enabled ? t('common.active') : t('common.disabled')}
+                      size="small"
+                      color={provider.enabled ? 'success' : 'error'}
+                    />
+                    <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                      ({provider.keys?.length || 0} {t('providers.keys.title').toLowerCase()})
+                    </Typography>
                   </AccordionSummary>
-                  <AccordionDetails sx={{ overflowX: 'auto' }}>
-                    <Box sx={{ mb: 2, minWidth: 0 }}>
-                      <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap' }}>
-                        <Link size={16} />
-                        <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>
+
+                  <AccordionDetails sx={{ px: 2.5, pb: 2.5 }}>
+                    <Box sx={{ mb: 2 }}>
+                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                        <LinkIcon size={15} color={theme.palette.text.secondary} />
+                        <Typography
+                          variant="body2"
+                          sx={{ fontFamily: 'monospace', wordBreak: 'break-all', color: 'text.secondary' }}
+                        >
                           {provider.api_base_url}
                         </Typography>
                       </Stack>
@@ -356,22 +391,31 @@ export function AdminProvidersPage() {
 
                     <Divider sx={{ my: 2 }} />
 
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 1 }}>
-                      <Typography variant="subtitle2">
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      flexWrap="wrap"
+                      gap={1}
+                      sx={{ mb: 2 }}
+                    >
+                      <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
                         {t('providers.keys.title')}
                       </Typography>
-                      <Stack direction="row" spacing={1}>
+                      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                         <Button
                           size="small"
-                          startIcon={<Edit2 size={16} />}
+                          variant="outlined"
+                          startIcon={<Edit2 size={15} />}
                           onClick={() => handleEditProvider(provider)}
                         >
                           {t('common.edit')}
                         </Button>
                         <Button
                           size="small"
+                          variant="outlined"
                           color="error"
-                          startIcon={<Trash2 size={16} />}
+                          startIcon={<Trash2 size={15} />}
                           onClick={() => handleDeleteProvider(provider.id)}
                         >
                           {t('common.delete')}
@@ -379,23 +423,68 @@ export function AdminProvidersPage() {
                         <Button
                           size="small"
                           variant="contained"
-                          startIcon={<Key size={16} />}
+                          startIcon={<Key size={15} />}
                           onClick={() => handleAddKey(provider.id)}
                         >
                           {t('providers.keys.addButton')}
                         </Button>
                       </Stack>
-                    </Box>
+                    </Stack>
 
-                    {(!provider.keys || provider.keys.length === 0) ? (
+                    {!provider.keys || provider.keys.length === 0 ? (
                       <Typography variant="body2" sx={{ color: 'text.secondary', textAlign: 'center', py: 2 }}>
                         {t('providers.keys.noKeys')}
                       </Typography>
+                    ) : isMobile ? (
+                      <Stack spacing={1.25}>
+                        {provider.keys.map((key) => (
+                          <Box
+                            key={key.id}
+                            sx={{
+                              p: 1.75,
+                              borderRadius: 2.5,
+                              backgroundColor: theme.palette.surfaceContainerLow,
+                              border: `1px solid ${theme.palette.outlineVariant}`,
+                            }}
+                          >
+                            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                                {key.name}
+                              </Typography>
+                              <Chip
+                                label={key.enabled ? t('common.active') : t('common.disabled')}
+                                size="small"
+                                color={key.enabled ? 'success' : 'error'}
+                              />
+                            </Stack>
+                            <Typography variant="caption" sx={{ fontFamily: 'monospace', color: 'text.secondary', display: 'block', mb: 0.5 }}>
+                              ID: {key.id}
+                            </Typography>
+                            <Stack direction="row" justifyContent="space-between" alignItems="center">
+                              <Typography variant="caption" color="text.secondary">
+                                {key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleString() : t('common.never')}
+                              </Typography>
+                              <Stack direction="row" spacing={0.5}>
+                                <IconButton size="small" onClick={() => handleEditKey(provider, key)}>
+                                  <Edit2 size={15} />
+                                </IconButton>
+                                <IconButton
+                                  size="small"
+                                  color="error"
+                                  onClick={() => handleDeleteKey(provider.id, key.id)}
+                                >
+                                  <Trash2 size={15} />
+                                </IconButton>
+                              </Stack>
+                            </Stack>
+                          </Box>
+                        ))}
+                      </Stack>
                     ) : (
-                      <TableContainer sx={{ overflowX: 'auto' }}>
+                      <TableContainer>
                         <Table size="small">
                           <TableHead>
-                            <TableRow sx={{ backgroundColor: 'action.hover' }}>
+                            <TableRow>
                               <TableCell>{t('common.name')}</TableCell>
                               <TableCell>{t('providers.keys.keyId')}</TableCell>
                               <TableCell>{t('common.status')}</TableCell>
@@ -407,7 +496,9 @@ export function AdminProvidersPage() {
                             {provider.keys.map((key) => (
                               <TableRow key={key.id} hover>
                                 <TableCell sx={{ fontWeight: 500 }}>{key.name}</TableCell>
-                                <TableCell sx={{ fontFamily: 'monospace' }}>{key.id}</TableCell>
+                                <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.825rem' }}>
+                                  {key.id}
+                                </TableCell>
                                 <TableCell>
                                   <Chip
                                     label={key.enabled ? t('common.active') : t('common.disabled')}
@@ -415,17 +506,12 @@ export function AdminProvidersPage() {
                                     color={key.enabled ? 'success' : 'error'}
                                   />
                                 </TableCell>
-                                <TableCell>
-                                  {key.lastUsedAt
-                                    ? new Date(key.lastUsedAt).toLocaleString()
-                                    : t('common.never')}
+                                <TableCell sx={{ color: 'text.secondary', fontSize: '0.825rem' }}>
+                                  {key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleString() : t('common.never')}
                                 </TableCell>
                                 <TableCell align="right">
                                   <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                                    <IconButton
-                                      size="small"
-                                      onClick={() => handleEditKey(provider, key)}
-                                    >
+                                    <IconButton size="small" onClick={() => handleEditKey(provider, key)}>
                                       <Edit2 size={16} />
                                     </IconButton>
                                     <IconButton
@@ -451,13 +537,13 @@ export function AdminProvidersPage() {
         </CardContent>
       </Card>
 
-      {/* Provider 对话框 */}
+      {/* Provider Dialog */}
       <Dialog open={showProviderDialog} onClose={() => setShowProviderDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
+        <DialogTitle sx={{ fontWeight: 600 }}>
           {editingProvider ? t('providers.editTitle') : t('providers.createTitle')}
         </DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 2 }}>
+          <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField
               fullWidth
               label={t('providers.form.id')}
@@ -491,7 +577,9 @@ export function AdminProvidersPage() {
               <InputLabel>{t('providers.form.apiType')}</InputLabel>
               <Select
                 value={providerForm.api_type}
-                onChange={(e) => setProviderForm({ ...providerForm, api_type: e.target.value as Provider['api_type'] })}
+                onChange={(e) =>
+                  setProviderForm({ ...providerForm, api_type: e.target.value as Provider['api_type'] })
+                }
                 label={t('providers.form.apiType')}
               >
                 <MenuItem value="openai">OpenAI</MenuItem>
@@ -519,7 +607,7 @@ export function AdminProvidersPage() {
             />
           </Stack>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
           <Button onClick={() => setShowProviderDialog(false)}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={handleSaveProvider}>
             {t('common.save')}
@@ -527,13 +615,13 @@ export function AdminProvidersPage() {
         </DialogActions>
       </Dialog>
 
-      {/* Key 对话框 */}
+      {/* Key Dialog */}
       <Dialog open={showKeyDialog} onClose={() => setShowKeyDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
+        <DialogTitle sx={{ fontWeight: 600 }}>
           {editingKey ? t('providers.keys.editTitle') : t('providers.keys.createTitle')}
         </DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 2 }}>
+          <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField
               fullWidth
               label={t('providers.keys.keyId')}
@@ -569,13 +657,13 @@ export function AdminProvidersPage() {
             />
           </Stack>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
           <Button onClick={() => setShowKeyDialog(false)}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={handleSaveKey}>
             {t('common.save')}
           </Button>
         </DialogActions>
       </Dialog>
-    </Container>
+    </Box>
   );
 }
