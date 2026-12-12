@@ -627,6 +627,7 @@ const ImageAttachment = memo(function ImageAttachment({
 interface MessageBubbleProps {
   message: ChatMessage;
   fallbackModel?: string;
+  fallbackIcon?: string;
   isLoading: boolean;
   isLastMessage: boolean;
   isReadOnly: boolean;
@@ -641,6 +642,7 @@ interface MessageBubbleProps {
 export const MessageBubble = memo(function MessageBubble({
   message,
   fallbackModel,
+  fallbackIcon,
   isLoading,
   isLastMessage,
   isReadOnly,
@@ -670,16 +672,16 @@ export const MessageBubble = memo(function MessageBubble({
       <Box
         sx={{
           display: 'flex',
-          justifyContent: 'flex-end',
+          flexDirection: 'column',
           mb: 2,
           px: { xs: 1.5, sm: 2.5 },
         }}
         onMouseEnter={() => setShowActions(true)}
         onMouseLeave={() => setShowActions(false)}
       >
-        <Box sx={{ maxWidth: { xs: '88%', sm: '72%' }, minWidth: 0 }}>
+        <Box sx={{ width: '100%', minWidth: 0 }}>
           {message.files && message.files.length > 0 && (
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1, justifyContent: 'flex-end' }}>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1 }}>
               {message.files.map((file) => (
                 <Box key={file.id}>
                   {file.type.startsWith('image/') ? (
@@ -695,9 +697,9 @@ export const MessageBubble = memo(function MessageBubble({
           <Paper
             elevation={0}
             sx={{
-              px: 2,
+              px: 1.75,
               py: 1,
-              borderRadius: 2.5,
+              borderRadius: 2,
               bgcolor: theme.palette.surfaceContainerHigh,
               border: `1px solid ${theme.palette.outlineVariant}`,
               color: theme.palette.text.primary,
@@ -753,7 +755,7 @@ export const MessageBubble = memo(function MessageBubble({
     >
       {/* AI 消息头部：模型图标 + 模型名称 */}
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.75 }}>
-        <ModelIcon modelId={displayModel} size={22} />
+        <ModelIcon modelId={displayModel} icon={fallbackIcon} size={22} />
         <Typography variant="subtitle2" sx={{ fontWeight: 700, fontSize: '0.84rem' }}>
           {displayModel}
         </Typography>

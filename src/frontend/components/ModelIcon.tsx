@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { Box } from '@mui/material';
 
 interface ModelIconProps {
   modelId?: string;
+  icon?: string;
   apiType?: string;
   size?: number;
 }
@@ -36,7 +38,27 @@ function getBrandInfo(modelId = '', apiType = '') {
   };
 }
 
-export function ModelIcon({ modelId = '', apiType = '', size = 20 }: ModelIconProps) {
+export function ModelIcon({ modelId = '', icon, apiType = '', size = 20 }: ModelIconProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (icon && !imgFailed) {
+    return (
+      <Box
+        component="img"
+        src={icon}
+        alt={modelId}
+        onError={() => setImgFailed(true)}
+        sx={{
+          width: size,
+          height: size,
+          borderRadius: size >= 32 ? '10px' : '6px',
+          objectFit: 'cover',
+          flexShrink: 0,
+        }}
+      />
+    );
+  }
+
   const brand = getBrandInfo(modelId, apiType);
   const iconSize = Math.round(size * 0.65);
 

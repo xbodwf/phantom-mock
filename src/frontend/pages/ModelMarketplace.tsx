@@ -275,7 +275,7 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
                     },
                   }}
                 >
-                  <ModelIcon modelId={m.id} apiType={m.api_type} size={36} />
+                  <ModelIcon modelId={m.id} icon={m.icon} apiType={m.api_type} size={36} />
                   <Box sx={{ minWidth: 0, flex: 1 }}>
                     <Typography variant="subtitle2" noWrap sx={{ fontWeight: 700, fontSize: '0.82rem' }}>
                       {m.id}
@@ -462,7 +462,7 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
                   >
                     {/* Left: Model Icon + Info */}
                     <Box sx={{ display: 'flex', gap: 1.75, alignItems: 'flex-start', flex: 1, minWidth: 0 }}>
-                      <ModelIcon modelId={model.id} apiType={model.api_type} size={44} />
+                      <ModelIcon modelId={model.id} icon={model.icon} apiType={model.api_type} size={44} />
                       <Box sx={{ minWidth: 0, flex: 1 }}>
                         <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
                           <Typography variant="subtitle1" sx={{ fontWeight: 700, fontSize: '0.95rem' }}>
@@ -554,7 +554,7 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
         {selectedModel && (
           <>
             <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1.5, pb: 1 }}>
-              <ModelIcon modelId={selectedModel.id} apiType={selectedModel.api_type} size={36} />
+              <ModelIcon modelId={selectedModel.id} icon={selectedModel.icon} apiType={selectedModel.api_type} size={36} />
               <Box sx={{ minWidth: 0, flex: 1 }}>
                 <Typography variant="h6" noWrap sx={{ fontWeight: 700 }}>
                   {selectedModel.id}

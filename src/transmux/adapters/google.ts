@@ -201,7 +201,11 @@ function toGoogleRequest(ir: IRRequest): any {
             }
           }
         } else if (p.type === 'tool-call') {
-          parts.push({ functionCall: { name: p.name, args: safeJsonParse(p.arguments, {}) } });
+          const fcPart: any = { functionCall: { name: p.name, args: safeJsonParse(p.arguments, {}) } };
+          if ((p as any).thought_signature) {
+            fcPart.thoughtSignature = (p as any).thought_signature;
+          }
+          parts.push(fcPart);
         } else if (p.type === 'tool-result') {
           const resolvedName = p.name || (p.tool_call_id ? toolCallIdToName.get(p.tool_call_id) : undefined) || 'tool';
           const parsedResp = safeJsonParse(p.content, null);
@@ -348,7 +352,8 @@ function fromGoogleStreamEvent(payload: any, state: StreamState, ctx: AdapterCon
         id: fc.id ?? `call_${Date.now()}_${callIdx}`,
         name: fc.name,
         arguments: JSON.stringify(fc.args ?? {}),
-      });
+        ...(part.thoughtSignature ? { thought_signature: part.thoughtSignature } : {}),
+      } as any);
     }
   }
   const finishRaw = candidates[0]?.finishReason ?? payload.finishReason;

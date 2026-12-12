@@ -40,6 +40,7 @@ interface ChatComposerProps {
   isReadOnly: boolean;
   queueLength: number;
   currentModelName: string;
+  currentModelIcon?: string;
   currentModelApiType?: string;
   onOpenModelMenu: (anchor: HTMLElement) => void;
   currentApiType: ApiType;
@@ -67,6 +68,7 @@ export function ChatComposer({
   isReadOnly,
   queueLength,
   currentModelName,
+  currentModelIcon,
   currentModelApiType,
   onOpenModelMenu,
   currentApiType,
@@ -88,7 +90,7 @@ export function ChatComposer({
         px: { xs: 1.5, sm: 3 },
         pb: { xs: 1.5, sm: 2 },
         pt: 0.75,
-        maxWidth: 820,
+        maxWidth: 780,
         width: '100%',
         mx: 'auto',
       }}
@@ -199,7 +201,7 @@ export function ChatComposer({
                 '&:hover': { bgcolor: theme.palette.surfaceContainerHigh },
               }}
             >
-              <ModelIcon modelId={currentModelName} apiType={currentModelApiType} size={16} />
+              <ModelIcon modelId={currentModelName} icon={currentModelIcon} apiType={currentModelApiType} size={16} />
               <Typography variant="caption" noWrap sx={{ fontWeight: 500, fontSize: '0.78rem' }}>
                 {currentModelName || '选择模型'}
               </Typography>

@@ -857,7 +857,8 @@ export const openaiAdapter: TransmuxAdapter = {
               arguments: typeof tc.function.arguments === 'string'
                 ? tc.function.arguments
                 : JSON.stringify(tc.function.arguments ?? '{}'),
-            });
+              ...(tc.function.thought_signature ? { thought_signature: tc.function.thought_signature } : {}),
+            } as any);
           }
         }
         messages.push({ role: 'assistant', parts });

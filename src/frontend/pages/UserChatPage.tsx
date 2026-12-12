@@ -988,7 +988,7 @@ export function UserChatPage() {
             position: 'relative',
           }}
         >
-          {/* Compact Chat Sub-header */}
+          {/* Slim Antigravity-style Breadcrumb Header */}
           <Box
             sx={{
               display: 'flex',
@@ -996,36 +996,38 @@ export function UserChatPage() {
               justifyContent: 'space-between',
               gap: 1.5,
               px: { xs: 1.5, sm: 3 },
-              py: 1.25,
+              py: 0.75,
+              minHeight: 40,
               borderBottom: `1px solid ${theme.palette.outlineVariant}`,
-              bgcolor: theme.palette.surfaceContainerLow,
+              bgcolor: theme.palette.background.default,
               flexShrink: 0,
             }}
           >
-            <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
-              <Sparkles size={18} color={theme.palette.primary.main} />
-              <Typography variant="subtitle1" noWrap sx={{ fontWeight: 600 }}>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+              <Typography variant="body2" noWrap sx={{ fontWeight: 500, color: 'text.secondary', fontSize: '0.8rem' }}>
                 {currentSession?.title || t('chat.newSession', '新对话')}
               </Typography>
               {currentSession?.isPublic && (
                 <Chip
                   size="small"
-                  icon={<Globe2 size={12} />}
+                  icon={<Globe2 size={11} />}
                   label={isReadOnly ? '只读公开' : '公开'}
                   variant="outlined"
                 />
               )}
             </Stack>
 
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<Plus size={15} />}
-                onClick={handleCreateNewSession}
-              >
-                {t('chat.newSession', '新对话')}
-              </Button>
+            <Stack direction="row" spacing={0.5} alignItems="center">
+              {isMobile && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<Plus size={14} />}
+                  onClick={handleCreateNewSession}
+                >
+                  {t('chat.newSession', '新对话')}
+                </Button>
+              )}
               <Tooltip title="对话设置">
                 <span>
                   <IconButton
@@ -1033,13 +1035,13 @@ export function UserChatPage() {
                     onClick={() => setSettingsOpen(true)}
                     disabled={!currentSession || isReadOnly}
                   >
-                    <Settings size={18} />
+                    <Settings size={16} />
                   </IconButton>
                 </span>
               </Tooltip>
               {isMobile && (
                 <IconButton size="small" onClick={() => setMobileDrawerOpen(true)}>
-                  <MessageSquare size={18} />
+                  <MessageSquare size={16} />
                 </IconButton>
               )}
             </Stack>
@@ -1145,23 +1147,28 @@ export function UserChatPage() {
                 </Stack>
               </Box>
             ) : (
-              <Box sx={{ maxWidth: 820, mx: 'auto', width: '100%' }}>
-                {currentSession.messages.map((message, index) => (
-                  <MessageBubble
-                    key={`${message.timestamp}-${index}`}
-                    message={message}
-                    fallbackModel={currentModelObj?.id}
-                    isLoading={loading}
-                    isLastMessage={index === currentSession.messages.length - 1}
-                    isReadOnly={isReadOnly}
-                    onCopy={() => handleCopyMessage(message.content)}
-                    onDelete={() => handleDeleteMessage(index)}
-                    onEdit={() => setEditMessageState({ index, content: message.content })}
-                    onResend={() => handleResendMessage(message, index)}
-                    onImagePreview={(url) => setImagePreviewUrl(url)}
-                    onInfo={() => setMessageInfo(message)}
-                  />
-                ))}
+              <Box sx={{ maxWidth: 780, mx: 'auto', width: '100%' }}>
+                {currentSession.messages.map((message, index) => {
+                  const msgModelId = message.model || currentModelObj?.id;
+                  const msgModelObj = models.find((m) => m.id === msgModelId);
+                  return (
+                    <MessageBubble
+                      key={`${message.timestamp}-${index}`}
+                      message={message}
+                      fallbackModel={currentModelObj?.id}
+                      fallbackIcon={msgModelObj?.icon}
+                      isLoading={loading}
+                      isLastMessage={index === currentSession.messages.length - 1}
+                      isReadOnly={isReadOnly}
+                      onCopy={() => handleCopyMessage(message.content)}
+                      onDelete={() => handleDeleteMessage(index)}
+                      onEdit={() => setEditMessageState({ index, content: message.content })}
+                      onResend={() => handleResendMessage(message, index)}
+                      onImagePreview={(url) => setImagePreviewUrl(url)}
+                      onInfo={() => setMessageInfo(message)}
+                    />
+                  );
+                })}
               </Box>
             )}
           </Box>
@@ -1226,6 +1233,7 @@ export function UserChatPage() {
               isReadOnly={isReadOnly}
               queueLength={messageQueue.length}
               currentModelName={currentModelObj?.id || ''}
+              currentModelIcon={currentModelObj?.icon}
               currentModelApiType={currentModelObj?.api_type}
               onOpenModelMenu={(anchor) => setModelAnchor(anchor)}
               currentApiType={currentSession?.apiType || 'openai-chat'}
@@ -1317,7 +1325,7 @@ export function UserChatPage() {
             }}
             sx={{ gap: 1.25, py: 0.85 }}
           >
-            <ModelIcon modelId={m.id} apiType={m.api_type} size={22} />
+            <ModelIcon modelId={m.id} icon={m.icon} apiType={m.api_type} size={22} />
             <Stack sx={{ minWidth: 0, flex: 1 }}>
               <Typography variant="body2" noWrap sx={{ fontWeight: 600, fontSize: '0.82rem' }}>
                 {m.id}

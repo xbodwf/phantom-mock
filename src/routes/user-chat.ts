@@ -309,12 +309,22 @@ async function streamWithBuiltinTools(
 
         if (axiosResp.status !== 200) {
           const safeUrl = url.replace(/([?&]key=)[^&]+/gi, '$1***');
-          console.error(`[streamWithBuiltinTools] Upstream returned ${axiosResp.status} for ${protocol} ${safeUrl}`);
+          const errDetail = await new Promise<string>((resolve) => {
+            if (!axiosResp.data || typeof axiosResp.data.on !== 'function') {
+              resolve(typeof axiosResp.data === 'string' ? axiosResp.data : JSON.stringify(axiosResp.data || ''));
+              return;
+            }
+            const chunks: Buffer[] = [];
+            axiosResp.data.on('data', (c: Buffer) => chunks.push(c));
+            axiosResp.data.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+            axiosResp.data.on('error', () => resolve(''));
+          });
+          console.error(`[streamWithBuiltinTools] Upstream returned ${axiosResp.status} for ${protocol} ${safeUrl}:`, errDetail.slice(0, 1000));
           currentBody = { ...currentBody, stream: false };
           round--;
           consecutiveErrors++;
           if (consecutiveErrors >= 3) {
-            emitChunk({ content: `\n\n[请求失败: HTTP ${axiosResp.status}]` });
+            emitChunk({ content: `\n\n[工具调用失败: HTTP ${axiosResp.status}] ${errDetail.slice(0, 300)}` });
             return allContent;
           }
           continue;
@@ -358,6 +368,7 @@ async function streamWithBuiltinTools(
                     if (evt.id) buf.id = evt.id;
                     if (evt.name) buf.name = evt.name;
                     if (evt.arguments) buf.args += evt.arguments;
+                    if ((evt as any).thought_signature) buf.thought_signature = (evt as any).thought_signature;
 
                     emitChunk({
                       tool_calls: [{
