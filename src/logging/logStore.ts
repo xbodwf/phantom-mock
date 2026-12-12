@@ -22,6 +22,8 @@ export interface ErrorEventEntry {
   requestId?: string;
   upstreamStatus?: number;
   upstreamBody?: string;
+  requestPayload?: string;
+  hasRequestPayload?: boolean;
 }
 
 const MAX_LOGS = 1000;
@@ -119,13 +121,16 @@ export function recordErrorEvent(input: Omit<ErrorEventEntry, 'id' | 'timestamp'
     requestId: input.requestId,
     upstreamStatus: input.upstreamStatus,
     upstreamBody: input.upstreamBody ? redactSecrets(input.upstreamBody).slice(0, 4000) : undefined,
+    requestPayload: input.requestPayload ? redactSecrets(input.requestPayload).slice(0, 512 * 1024) : undefined,
+    hasRequestPayload: Boolean(input.requestPayload),
   };
   errorBuffer.unshift(entry);
   if (errorBuffer.length > MAX_ERRORS) {
     errorBuffer.length = MAX_ERRORS;
   }
-  logEmitter.emit('error_event', entry);
-  return entry;
+  const { requestPayload: _omit, ...publicEntry } = entry;
+  logEmitter.emit('error_event', publicEntry);
+  return publicEntry;
 }
 
 export function getRecentLogs(limit = 200, level?: string): LogEntry[] {
@@ -139,7 +144,16 @@ export function clearLogs(): void {
 }
 
 export function getErrorEvents(limit = 100): ErrorEventEntry[] {
-  return errorBuffer.slice(0, Math.min(Math.max(limit, 1), MAX_ERRORS));
+  return errorBuffer
+    .slice(0, Math.min(Math.max(limit, 1), MAX_ERRORS))
+    .map(({ requestPayload, ...rest }) => ({
+      ...rest,
+      hasRequestPayload: Boolean(requestPayload),
+    }));
+}
+
+export function getErrorPayloadById(id: string): string | undefined {
+  return errorBuffer.find((e) => e.id === id)?.requestPayload;
 }
 
 export function clearErrorEvents(): void {

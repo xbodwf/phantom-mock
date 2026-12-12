@@ -30,6 +30,7 @@ import {
   ChevronDown,
   FileWarning,
   CheckCircle2,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -58,6 +59,7 @@ interface ErrorEventEntry {
   requestId?: string;
   upstreamStatus?: number;
   upstreamBody?: string;
+  hasRequestPayload?: boolean;
 }
 
 export function AdminLogsPage() {
@@ -237,6 +239,27 @@ export function AdminLogsPage() {
       .join('\n');
 
     copyToClipboard(report).then(() => setSnackbar('已复制完整诊断报告')).catch(() => {});
+  };
+
+  const downloadRequestPayload = async (err: ErrorEventEntry) => {
+    try {
+      const res = await axios.get(`/api/admin/errors/${err.id}/payload`, {
+        headers: { Authorization: `Bearer ${token}` },
+        responseType: 'blob',
+      });
+      const blob = new Blob([res.data], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `request-payload-${err.id}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setSnackbar('已下载请求体 JSON');
+    } catch {
+      setSnackbar('下载请求体失败或已过期');
+    }
   };
 
   return (
@@ -497,6 +520,17 @@ export function AdminLogsPage() {
                       >
                         复制完整诊断报告
                       </Button>
+                      {err.hasRequestPayload && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="primary"
+                          startIcon={<Download size={14} />}
+                          onClick={() => downloadRequestPayload(err)}
+                        >
+                          下载请求体 (.json)
+                        </Button>
+                      )}
                       {err.requestId && (
                         <Chip size="small" variant="outlined" label={`Request ID: ${err.requestId}`} />
                       )}

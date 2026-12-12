@@ -235,8 +235,12 @@ export async function transmuxStream(
       maxBodyLength: Infinity,
     });
     upstreamResponse = response;
-  } catch (err) {
+  } catch (err: any) {
     stopKeepalive();
+    if (err && typeof err === 'object') {
+      err.__upstreamRequestPayload = upstreamBody;
+      err.__incomingRequestPayload = request.body;
+    }
     throw err;
   }
 

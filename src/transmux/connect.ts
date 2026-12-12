@@ -225,6 +225,25 @@ async function sendSanitizedUpstreamStreamError(
   }
   const safeMessage = redactSecrets(String(parsedMessage));
 
+  let requestPayloadStr: string | undefined;
+  try {
+    if (error?.__upstreamRequestPayload !== undefined || error?.__incomingRequestPayload !== undefined) {
+      requestPayloadStr = JSON.stringify(
+        {
+          model: modelId,
+          targetUrl: safeUrl,
+          upstreamStatus,
+          upstreamBody: error.__upstreamRequestPayload,
+          incomingBody: error.__incomingRequestPayload,
+        },
+        null,
+        2,
+      );
+    }
+  } catch {
+    // ignore circular payload
+  }
+
   console.error(`[Transmux] stream forward failed (${upstreamStatus}) ${safeUrl}:`, safeMessage);
   recordErrorEvent({
     source: 'transmux_stream',
@@ -233,6 +252,7 @@ async function sendSanitizedUpstreamStreamError(
     model: modelId,
     upstreamStatus,
     upstreamBody: safeDetail,
+    requestPayload: requestPayloadStr,
   });
 
   if (res.writableEnded) return;
@@ -413,6 +433,9 @@ async function passthroughStream(
     return true;
   } catch (error: any) {
     stopKeepalive();
+    if (error && typeof error === 'object') {
+      error.__upstreamRequestPayload = forwardBody;
+    }
     await sendSanitizedUpstreamStreamError(error, res, target.url, requestedModel);
     return true;
   }

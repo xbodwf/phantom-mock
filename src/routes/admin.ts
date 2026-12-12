@@ -4,6 +4,7 @@ import {
   getRecentLogs,
   clearLogs,
   getErrorEvents,
+  getErrorPayloadById,
   clearErrorEvents,
   subscribeLogs,
 } from '../logging/logStore.js';
@@ -1004,6 +1005,20 @@ router.get('/logs/stream', authMiddleware, adminMiddleware, (req: AuthRequest, r
 router.get('/errors', authMiddleware, adminMiddleware, (req: AuthRequest, res: Response) => {
   const limit = Number(req.query.limit) || 100;
   res.json({ errors: getErrorEvents(limit) });
+});
+
+/**
+ * 下载报错关联的脱敏请求体 (.json)
+ */
+router.get('/errors/:id/payload', authMiddleware, adminMiddleware, (req: AuthRequest, res: Response) => {
+  const id = String(req.params.id || '');
+  const payload = getErrorPayloadById(id);
+  if (!payload) {
+    return res.status(404).json({ error: 'Request payload not found for this error event' });
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="request-payload-${id}.json"`);
+  res.send(payload);
 });
 
 /**
