@@ -252,6 +252,14 @@ function toGoogleRequest(ir: IRRequest): any {
     }
   }
 
+  // Gemini / Vertex AI strictly rejects requests whose `contents` is empty or ends with a `model` turn
+  // (e.g. assistant prefill/continuation, or a trailing user turn whose parts were empty).
+  if (contents.length === 0) {
+    contents.push({ role: 'user', parts: [{ text: 'Hello.' }] });
+  } else if (contents[contents.length - 1].role === 'model') {
+    contents.push({ role: 'user', parts: [{ text: 'Continue.' }] });
+  }
+
   const body: any = {};
   if (systemMessages.length > 0) {
     const sysParts = systemMessages
