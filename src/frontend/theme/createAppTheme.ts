@@ -121,17 +121,19 @@ export function createMd3Theme(resolvedMode: 'light' | 'dark', seed: string = DE
     },
     typography: {
       fontFamily: '"Lexend", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      fontSize: 14,
       h1: { fontWeight: weight.extrabold, letterSpacing: '-0.025em' },
       h2: { fontWeight: weight.extrabold, letterSpacing: '-0.02em' },
-      h3: { fontWeight: weight.bold, letterSpacing: '-0.015em' },
-      h4: { fontWeight: weight.bold, letterSpacing: '-0.01em' },
-      h5: { fontWeight: weight.bold },
-      h6: { fontWeight: weight.semibold },
-      subtitle1: { fontWeight: weight.semibold },
-      subtitle2: { fontWeight: weight.semibold },
-      body1: { fontWeight: weight.regular },
-      body2: { fontWeight: weight.regular },
-      button: { fontWeight: weight.semibold, textTransform: 'none' },
+      h3: { fontWeight: weight.bold, letterSpacing: '-0.015em', fontSize: '1.75rem' },
+      h4: { fontWeight: weight.bold, letterSpacing: '-0.015em', fontSize: '1.45rem' },
+      h5: { fontWeight: weight.bold, fontSize: '1.15rem' },
+      h6: { fontWeight: weight.semibold, fontSize: '0.98rem' },
+      subtitle1: { fontWeight: weight.semibold, fontSize: '0.9rem' },
+      subtitle2: { fontWeight: weight.semibold, fontSize: '0.825rem' },
+      body1: { fontWeight: weight.regular, fontSize: '0.875rem' },
+      body2: { fontWeight: weight.regular, fontSize: '0.8125rem' },
+      caption: { fontSize: '0.75rem' },
+      button: { fontWeight: weight.semibold, textTransform: 'none', fontSize: '0.8125rem' },
     },
     components: {
       MuiCssBaseline: {
@@ -172,9 +174,18 @@ export function createMd3Theme(resolvedMode: 'light' | 'dark', seed: string = DE
         defaultProps: { disableElevation: true },
         styleOverrides: {
           root: {
-            borderRadius: shapeScale.full,
-            paddingInline: 18,
-            transition: `all 0.18s ${EMPHASIZED}`,
+            borderRadius: 10,
+            paddingInline: 14,
+            paddingBlock: 6,
+            minHeight: 34,
+            transition: `all 0.16s ${EMPHASIZED}`,
+          },
+          sizeSmall: {
+            borderRadius: 8,
+            paddingInline: 10,
+            paddingBlock: 4,
+            minHeight: 28,
+            fontSize: '0.775rem',
           },
           containedPrimary: {
             backgroundColor: c.primary,
@@ -198,8 +209,12 @@ export function createMd3Theme(resolvedMode: 'light' | 'dark', seed: string = DE
       MuiChip: {
         styleOverrides: {
           root: {
-            borderRadius: shapeScale.sm,
+            borderRadius: 6,
             fontWeight: weight.medium,
+          },
+          sizeSmall: {
+            height: 22,
+            fontSize: '0.72rem',
           },
         },
       },
@@ -261,10 +276,10 @@ export function createMd3Theme(resolvedMode: 'light' | 'dark', seed: string = DE
       MuiListItemButton: {
         styleOverrides: {
           root: {
-            borderRadius: shapeScale.full,
+            borderRadius: 10,
             marginBlock: 2,
-            paddingInline: 14,
-            minHeight: 42,
+            paddingInline: 12,
+            minHeight: 36,
             color: c.onSurfaceVariant,
             '&.Mui-selected': {
               backgroundColor: c.secondaryContainer,

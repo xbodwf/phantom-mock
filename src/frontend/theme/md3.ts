@@ -1,6 +1,6 @@
 import { CorePalette, TonalPalette } from '@poupe/material-color-utilities';
 
-export const DEFAULT_SEED = '#2563eb';
+export const DEFAULT_SEED = '#5b4ef5';
 
 export interface Md3Colors {
   primary: string;

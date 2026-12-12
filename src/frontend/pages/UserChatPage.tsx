@@ -43,6 +43,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { copyToClipboard } from '../utils/clipboard';
 import { WorkspacePanel } from '../components/WorkspacePanel';
 import { ChatSettingsDialog, type ChatSessionParams } from '../components/chat/ChatSettingsDialog';
+import { ModelIcon } from '../components/ModelIcon';
 import { ChatSidebar } from './chat/ChatSidebar';
 import { ChatComposer } from './chat/ChatComposer';
 import { ContextWarningBar, MessageBubble } from './chat/MarkdownRenderers';
@@ -891,6 +892,35 @@ export function UserChatPage() {
           bgcolor: theme.palette.background.default,
         }}
       >
+        {/* Antigravity-style Left Session Sidebar on Desktop */}
+        {!isMobile && (
+          <Box
+            sx={{
+              width: 244,
+              flexShrink: 0,
+              borderRight: `1px solid ${theme.palette.outlineVariant}`,
+              height: '100%',
+            }}
+          >
+            <ChatSidebar
+              sessions={sessions as ChatSession[]}
+              currentSessionId={currentSessionId}
+              onSelectSession={(id) => {
+                setCurrentSessionId(id);
+                navigate(`/chat/session/${id}`, { replace: true });
+              }}
+              onCreateSession={handleCreateNewSession}
+              onDeleteSession={handleDeleteSession}
+              onOpenMenu={(id, anchor) => {
+                setSelectedSessionId(id);
+                setMenuAnchor(anchor);
+              }}
+              onOpenSettings={() => setSettingsOpen(true)}
+              settingsDisabled={!currentSession || isReadOnly}
+            />
+          </Box>
+        )}
+
         {/* Main Chat Area */}
         <Box
           sx={{
@@ -1100,6 +1130,7 @@ export function UserChatPage() {
               isReadOnly={isReadOnly}
               queueLength={messageQueue.length}
               currentModelName={currentModelObj?.id || ''}
+              currentModelApiType={currentModelObj?.api_type}
               onOpenModelMenu={(anchor) => setModelAnchor(anchor)}
               stream={sessionParams.stream}
               onToggleStream={() => handleUpdateParams({ ...sessionParams, stream: !sessionParams.stream })}
@@ -1112,7 +1143,6 @@ export function UserChatPage() {
                   enableBuiltinTools: !sessionParams.enableBuiltinTools,
                 })
               }
-              onOpenSettings={() => setSettingsOpen(true)}
             />
           )}
         </Box>
@@ -1144,50 +1174,6 @@ export function UserChatPage() {
           </Box>
         )}
 
-        {/* Desktop Session Sidebar Toggle */}
-        {!isMobile && (
-          <Box sx={{ display: 'flex', flexShrink: 0 }}>
-            <Box
-              onClick={() => setSessionDrawerOpen((v) => !v)}
-              sx={{
-                width: 24,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                borderLeft: `1px solid ${theme.palette.outlineVariant}`,
-                bgcolor: theme.palette.surfaceContainerLow,
-                '&:hover': { bgcolor: theme.palette.surfaceContainer },
-              }}
-            >
-              {sessionDrawerOpen ? <PanelRightClose size={14} /> : <PanelRight size={14} />}
-            </Box>
-            {sessionDrawerOpen && (
-              <Box
-                sx={{
-                  width: CHAT_DRAWER_WIDTH,
-                  borderLeft: `1px solid ${theme.palette.outlineVariant}`,
-                  height: '100%',
-                }}
-              >
-                <ChatSidebar
-                  sessions={sessions as ChatSession[]}
-                  currentSessionId={currentSessionId}
-                  onSelectSession={(id) => {
-                    setCurrentSessionId(id);
-                    navigate(`/chat/session/${id}`, { replace: true });
-                  }}
-                  onCreateSession={handleCreateNewSession}
-                  onDeleteSession={handleDeleteSession}
-                  onOpenMenu={(id, anchor) => {
-                    setSelectedSessionId(id);
-                    setMenuAnchor(anchor);
-                  }}
-                />
-              </Box>
-            )}
-          </Box>
-        )}
       </Box>
 
       {/* Mobile Session Drawer */}
@@ -1214,12 +1200,12 @@ export function UserChatPage() {
         />
       </Drawer>
 
-      {/* Model Selector Menu */}
+      {/* Model Selector Menu with ModelIcon + Name */}
       <Menu
         anchorEl={modelAnchor}
         open={Boolean(modelAnchor)}
         onClose={() => setModelAnchor(null)}
-        PaperProps={{ sx: { maxHeight: 360, minWidth: 220 } }}
+        PaperProps={{ sx: { maxHeight: 380, minWidth: 260 } }}
       >
         {models.map((m) => (
           <MenuItem
@@ -1231,9 +1217,11 @@ export function UserChatPage() {
               }
               setModelAnchor(null);
             }}
+            sx={{ gap: 1.25, py: 0.85 }}
           >
-            <Stack sx={{ width: '100%' }}>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            <ModelIcon modelId={m.id} apiType={m.api_type} size={22} />
+            <Stack sx={{ minWidth: 0, flex: 1 }}>
+              <Typography variant="body2" noWrap sx={{ fontWeight: 600, fontSize: '0.82rem' }}>
                 {m.id}
               </Typography>
               {m.description && (

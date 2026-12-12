@@ -691,15 +691,16 @@ export const MessageBubble = memo(function MessageBubble({
           <Paper
             elevation={0}
             sx={{
-              px: 2.25,
-              py: 1.25,
-              borderRadius: '20px 20px 6px 20px',
-              bgcolor: theme.palette.primaryContainer,
-              color: theme.palette.onPrimaryContainer,
+              px: 2,
+              py: 1,
+              borderRadius: 2.5,
+              bgcolor: theme.palette.surfaceContainerHigh,
+              border: `1px solid ${theme.palette.outlineVariant}`,
+              color: theme.palette.text.primary,
               wordBreak: 'break-word',
             }}
           >
-            <Typography sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.6, fontSize: '0.9375rem' }}>
+            <Typography sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.55, fontSize: '0.875rem' }}>
               {message.content}
             </Typography>
           </Paper>

@@ -12,17 +12,17 @@ import {
   useTheme,
 } from '@mui/material';
 import {
-  Send,
+  ArrowUp,
   Paperclip,
   X,
   Square,
-  Settings,
   Brain,
   Zap,
   Wrench,
   ChevronDown,
   Plus,
 } from 'lucide-react';
+import { ModelIcon } from '../../components/ModelIcon';
 import type { UploadedFile } from './types';
 
 interface ChatComposerProps {
@@ -40,6 +40,7 @@ interface ChatComposerProps {
   isReadOnly: boolean;
   queueLength: number;
   currentModelName: string;
+  currentModelApiType?: string;
   onOpenModelMenu: (anchor: HTMLElement) => void;
   stream: boolean;
   onToggleStream: () => void;
@@ -47,7 +48,6 @@ interface ChatComposerProps {
   onToggleThinking: () => void;
   enableBuiltinTools: boolean;
   onToggleBuiltinTools: () => void;
-  onOpenSettings: () => void;
 }
 
 export function ChatComposer({
@@ -65,6 +65,7 @@ export function ChatComposer({
   isReadOnly,
   queueLength,
   currentModelName,
+  currentModelApiType,
   onOpenModelMenu,
   stream,
   onToggleStream,
@@ -72,7 +73,6 @@ export function ChatComposer({
   onToggleThinking,
   enableBuiltinTools,
   onToggleBuiltinTools,
-  onOpenSettings,
 }: ChatComposerProps) {
   const theme = useTheme();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -82,28 +82,23 @@ export function ChatComposer({
     <Box
       sx={{
         px: { xs: 1.5, sm: 3 },
-        pb: { xs: 1.5, sm: 2.5 },
-        pt: 1,
-        maxWidth: 920,
+        pb: { xs: 1.5, sm: 2 },
+        pt: 0.75,
+        maxWidth: 820,
         width: '100%',
         mx: 'auto',
       }}
     >
-      {/* Attached files preview */}
       {files.length > 0 && (
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
           {files.map((file) => (
             <Chip
               key={file.id}
               size="small"
-              icon={file.loading ? <CircularProgress size={12} /> : <Paperclip size={13} />}
-              label={
-                file.loading
-                  ? `${file.name} (${file.progress || 0}%)`
-                  : file.name
-              }
+              icon={file.loading ? <CircularProgress size={11} /> : <Paperclip size={12} />}
+              label={file.loading ? `${file.name} (${file.progress || 0}%)` : file.name}
               onDelete={() => onRemoveFile(file.id)}
-              deleteIcon={<X size={14} />}
+              deleteIcon={<X size={13} />}
               sx={{
                 bgcolor: theme.palette.surfaceContainerHigh,
                 border: `1px solid ${theme.palette.outlineVariant}`,
@@ -113,14 +108,15 @@ export function ChatComposer({
         </Stack>
       )}
 
-      {/* Main MD3 Composer Container */}
+      {/* Antigravity-style Sleek Composer */}
       <Box
         sx={{
-          borderRadius: 4,
-          bgcolor: theme.palette.surfaceContainerHigh,
+          borderRadius: 3,
+          bgcolor: theme.palette.surfaceContainerLow,
           border: `1px solid ${theme.palette.outlineVariant}`,
-          p: 1.25,
-          transition: 'border-color 0.2s, box-shadow 0.2s',
+          px: 1.5,
+          py: 1,
+          transition: 'border-color 0.15s',
           '&:focus-within': {
             borderColor: theme.palette.primary.main,
           },
@@ -138,21 +134,20 @@ export function ChatComposer({
           placeholder={
             isReadOnly
               ? '此公开会话为只读模式'
-              : '输入消息… (Enter 发送，Shift + Enter 换行，支持粘贴图片)'
+              : 'Ask anything, @ to mention, / for workflows'
           }
           variant="standard"
           InputProps={{
             disableUnderline: true,
             sx: {
-              px: 1,
-              py: 0.5,
-              fontSize: '0.95rem',
+              py: 0.25,
+              fontSize: '0.875rem',
               lineHeight: 1.55,
             },
           }}
         />
 
-        {/* Toolbar row */}
+        {/* Compact Bottom Toolbar: [+] [ModelIcon + ModelName v] ... [Stream/Think/Tools] [Send Circle] */}
         <Box
           sx={{
             display: 'flex',
@@ -160,13 +155,11 @@ export function ChatComposer({
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: 1,
-            mt: 1,
-            pt: 0.75,
-            borderTop: `1px solid ${theme.palette.outlineVariant}`,
+            mt: 0.75,
           }}
         >
-          {/* Left: Model & Quick Controls */}
-          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+          {/* Left: Attach + Model Icon + Name */}
+          <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
             <input
               ref={fileInputRef}
               type="file"
@@ -180,126 +173,130 @@ export function ChatComposer({
                   size="small"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isReadOnly}
+                  sx={{ p: 0.5, color: 'text.secondary' }}
                 >
-                  <Paperclip size={17} />
+                  <Plus size={16} />
                 </IconButton>
               </span>
             </Tooltip>
 
             <Button
               size="small"
-              variant="outlined"
-              endIcon={<ChevronDown size={14} />}
+              variant="text"
               onClick={(e) => onOpenModelMenu(e.currentTarget)}
               disabled={isReadOnly}
               sx={{
+                px: 1,
                 py: 0.35,
-                px: 1.25,
-                fontSize: '0.78rem',
-                maxWidth: { xs: 140, sm: 220 },
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
+                minHeight: 28,
+                gap: 0.75,
+                color: 'text.primary',
+                maxWidth: { xs: 170, sm: 260 },
+                '&:hover': { bgcolor: theme.palette.surfaceContainerHigh },
               }}
             >
-              <Typography variant="caption" noWrap sx={{ fontWeight: 600 }}>
+              <ModelIcon modelId={currentModelName} apiType={currentModelApiType} size={16} />
+              <Typography variant="caption" noWrap sx={{ fontWeight: 500, fontSize: '0.78rem' }}>
                 {currentModelName || '选择模型'}
               </Typography>
+              <ChevronDown size={13} style={{ opacity: 0.6, flexShrink: 0 }} />
             </Button>
+          </Stack>
+
+          {/* Right: Mode toggles + Circular Send/Stop */}
+          <Stack direction="row" spacing={0.5} alignItems="center">
+            {queueLength > 0 && (
+              <Chip
+                size="small"
+                color="info"
+                label={`队列: ${queueLength}`}
+                sx={{ height: 22, fontSize: '0.7rem' }}
+              />
+            )}
 
             <Tooltip title="流式输出">
               <Chip
                 size="small"
-                icon={<Zap size={13} />}
+                icon={<Zap size={12} />}
                 label="流式"
                 onClick={onToggleStream}
                 disabled={isReadOnly}
                 color={stream ? 'primary' : 'default'}
                 variant={stream ? 'filled' : 'outlined'}
-                sx={{ height: 26, fontSize: '0.73rem', cursor: 'pointer' }}
+                sx={{ height: 24, fontSize: '0.72rem', cursor: 'pointer' }}
               />
             </Tooltip>
 
             <Tooltip title="深度思考">
               <Chip
                 size="small"
-                icon={<Brain size={13} />}
+                icon={<Brain size={12} />}
                 label="思考"
                 onClick={onToggleThinking}
                 disabled={isReadOnly}
                 color={thinking ? 'primary' : 'default'}
                 variant={thinking ? 'filled' : 'outlined'}
-                sx={{ height: 26, fontSize: '0.73rem', cursor: 'pointer' }}
+                sx={{ height: 24, fontSize: '0.72rem', cursor: 'pointer' }}
               />
             </Tooltip>
 
             <Tooltip title="内置工作区工具">
               <Chip
                 size="small"
-                icon={<Wrench size={13} />}
+                icon={<Wrench size={12} />}
                 label="工具"
                 onClick={onToggleBuiltinTools}
                 disabled={isReadOnly}
                 color={enableBuiltinTools ? 'primary' : 'default'}
                 variant={enableBuiltinTools ? 'filled' : 'outlined'}
-                sx={{ height: 26, fontSize: '0.73rem', cursor: 'pointer' }}
+                sx={{ height: 24, fontSize: '0.72rem', cursor: 'pointer', display: { xs: 'none', sm: 'inline-flex' } }}
               />
             </Tooltip>
-
-            <Tooltip title="对话参数与系统提示词">
-              <span>
-                <IconButton size="small" onClick={onOpenSettings} disabled={isReadOnly}>
-                  <Settings size={16} />
-                </IconButton>
-              </span>
-            </Tooltip>
-          </Stack>
-
-          {/* Right: Queue & Send/Stop */}
-          <Stack direction="row" spacing={1} alignItems="center">
-            {queueLength > 0 && (
-              <Chip
-                size="small"
-                color="info"
-                label={`队列: ${queueLength}`}
-                sx={{ height: 26, fontSize: '0.73rem' }}
-              />
-            )}
 
             {loading ? (
               <>
                 {canSend && (
                   <Tooltip title="加入发送队列">
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={<Plus size={14} />}
-                      onClick={onAddToQueue}
-                    >
-                      排队
-                    </Button>
+                    <IconButton size="small" onClick={onAddToQueue} sx={{ p: 0.5 }}>
+                      <Plus size={15} />
+                    </IconButton>
                   </Tooltip>
                 )}
-                <Button
-                  size="small"
-                  variant="contained"
-                  color="error"
-                  startIcon={<Square size={14} />}
-                  onClick={onPause}
-                >
-                  停止
-                </Button>
+                <Tooltip title="停止生成">
+                  <IconButton
+                    size="small"
+                    onClick={onPause}
+                    sx={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: '50%',
+                      bgcolor: theme.palette.error.main,
+                      color: theme.palette.error.contrastText,
+                      '&:hover': { bgcolor: theme.palette.error.dark },
+                    }}
+                  >
+                    <Square size={12} fill="currentColor" />
+                  </IconButton>
+                </Tooltip>
               </>
             ) : (
-              <Button
+              <IconButton
                 size="small"
-                variant="contained"
-                endIcon={<Send size={15} />}
                 onClick={onSend}
                 disabled={!canSend}
+                sx={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: '50%',
+                  bgcolor: canSend ? theme.palette.primary.main : theme.palette.surfaceContainerHigh,
+                  color: canSend ? theme.palette.primary.contrastText : theme.palette.text.disabled,
+                  '&:hover': {
+                    bgcolor: canSend ? theme.palette.primary.dark : theme.palette.surfaceContainerHigh,
+                  },
+                }}
               >
-                发送
-              </Button>
+                <ArrowUp size={16} />
+              </IconButton>
             )}
           </Stack>
         </Box>

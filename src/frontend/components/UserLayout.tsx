@@ -221,7 +221,7 @@ export function UserLayout({ children }: UserLayoutProps) {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden', bgcolor: 'background.default' }}>
       <AppBar position="sticky">
-        <Toolbar sx={{ minHeight: 64, gap: 1 }}>
+        <Toolbar sx={{ minHeight: 56, gap: 1 }}>
           {!isDesktop && (
             <IconButton edge="start" onClick={() => setMobileDrawerOpen(true)} aria-label="menu">
               <MenuIcon size={20} />
@@ -243,22 +243,53 @@ export function UserLayout({ children }: UserLayoutProps) {
           >
             <Box
               sx={{
-                width: 32,
-                height: 32,
-                borderRadius: 2,
-                bgcolor: 'primaryContainer',
-                color: 'onPrimaryContainer',
+                width: 28,
+                height: 28,
+                borderRadius: 1.5,
+                bgcolor: 'primary.main',
+                color: 'primary.contrastText',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <Sparkles size={18} />
+              <Sparkles size={16} />
             </Box>
             <Typography variant="subtitle1" fontWeight={800} sx={{ letterSpacing: '-0.02em' }}>
               Phantom Mock
             </Typography>
           </Box>
+
+          {/* Modrift-style top navigation links */}
+          {isDesktop && (
+            <Stack direction="row" spacing={0.5} sx={{ ml: 2, height: 56, alignItems: 'stretch' }}>
+              {[
+                { label: '模型广场', path: '/models', active: isActive('/models') || location.pathname === '/' },
+                { label: '在线对话', path: '/chat', active: isActive('/chat') },
+                { label: '控制台', path: '/dashboard', active: isActive('/dashboard') || isActive('/keys') || isActive('/usage') || isActive('/billing') },
+                { label: 'API 文档', path: '/docs', active: isActive('/docs') },
+              ].map((item) => (
+                <Box
+                  key={item.path}
+                  onClick={() => go(item.path)}
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    px: 1.5,
+                    cursor: 'pointer',
+                    fontSize: '0.84rem',
+                    fontWeight: item.active ? 600 : 500,
+                    color: item.active ? 'text.primary' : 'text.secondary',
+                    borderBottom: item.active ? `2px solid ${theme.palette.primary.main}` : '2px solid transparent',
+                    transition: 'color 0.15s, border-color 0.15s',
+                    '&:hover': { color: 'text.primary' },
+                  }}
+                >
+                  {item.label}
+                </Box>
+              ))}
+            </Stack>
+          )}
 
           <Box sx={{ flex: 1 }} />
 
@@ -339,7 +370,7 @@ export function UserLayout({ children }: UserLayoutProps) {
       </AppBar>
 
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        {isDesktop && (
+        {isDesktop && !isChatRoute && !isActive('/models') && location.pathname !== '/' && (
           <Box
             component="aside"
             sx={{
