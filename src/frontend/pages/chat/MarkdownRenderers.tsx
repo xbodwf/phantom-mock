@@ -238,7 +238,7 @@ const InlineCode = memo(function InlineCode({ children }: { children: React.Reac
         borderRadius: 1,
         bgcolor: theme.palette.surfaceContainerHigh,
         border: `1px solid ${theme.palette.outlineVariant}`,
-        fontFamily: 'monospace',
+        fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '0.85em',
       }}
     >

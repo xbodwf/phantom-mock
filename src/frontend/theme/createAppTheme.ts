@@ -120,7 +120,7 @@ export function createMd3Theme(resolvedMode: 'light' | 'dark', seed: string = DE
       borderRadius: shapeScale.md,
     },
     typography: {
-      fontFamily: '"Lexend", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      fontFamily: '"Noto Sans Variable", "Noto Sans SC Variable", "Noto Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif',
       fontSize: 14,
       h1: { fontWeight: weight.extrabold, letterSpacing: '-0.025em' },
       h2: { fontWeight: weight.extrabold, letterSpacing: '-0.02em' },

@@ -783,30 +783,18 @@ async function handleGeminiBatchEmbedContents(
   res.json({ embeddings });
 }
 
-// GET /v1beta/models - Gemini models list (包括 Actions)
-router.get('/', (req: Request, res: Response) => {
+// GET /v1beta/models - Gemini models list
+router.get('/', (_req: Request, res: Response) => {
   const models = getAllModels().map(m => ({
     name: `models/${m.id}`,
     displayName: m.id,
     description: m.description || `${m.id} model`,
     inputTokenLimit: m.context_length || 1048576,
-    outputTokenLimit: 8192,
-    supportedGenerationMethods: ['generateContent'],
+    outputTokenLimit: m.max_output_tokens || 8192,
+    supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
   }));
 
-  // 添加 Actions 作为模型
-  const userId = (req as any).user?.id;
-  const actions = getPublicAndUserActions(userId);
-  const actionModels = actions.map(action => ({
-    name: `models/actions/${action.name}`,
-    displayName: `actions/${action.name}`,
-    description: action.description || `Action: ${action.name}`,
-    inputTokenLimit: 4096,
-    outputTokenLimit: 2048,
-    supportedGenerationMethods: ['generateContent'],
-  }));
-
-  res.json({ models: [...models, ...actionModels] });
+  res.json({ models });
 });
 
 // GET /v1beta/models/:modelId(*) - Gemini model info (支持模型ID包含斜杠)

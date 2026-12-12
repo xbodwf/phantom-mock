@@ -25,8 +25,10 @@ import {
   CardActions,
   useTheme,
   useMediaQuery,
-  Tabs,
-  Tab,
+  Stepper,
+  Step,
+  StepButton,
+  Pagination,
   Divider,
   Alert,
   MenuItem,
@@ -63,6 +65,10 @@ import { useServer } from '../contexts/ServerContext';
 import type { ForwardAuthMode, Model, ModelTarget, ModelUpdateParams, Provider, Node } from '../types';
 import { RequestPreviewPanel } from './models/RequestPreviewPanel';
 import { TargetListEditor } from './models/TargetListEditor';
+import { PageHeader } from './ui/PageHeader';
+import { StatCard } from './ui/StatCard';
+import { SearchField } from './ui/SearchField';
+import { ModelIcon } from './ModelIcon';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 
@@ -260,6 +266,10 @@ export default function ModelManager() {
   const [editingModel, setEditingModel] = useState<Model | null>(null);
   const [formData, setFormData] = useState<FormData>(defaultFormData);
   const [activeTab, setActiveTab] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 12;
 
   // Providers 和 Nodes 状态
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -562,99 +572,216 @@ export default function ModelManager() {
     openai: 'info',
   };
 
-  // 统一使用卡片视图
+  const filteredModels = models.filter((m) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const hit =
+        m.id.toLowerCase().includes(q) ||
+        (m.owned_by || '').toLowerCase().includes(q) ||
+        (m.description || '').toLowerCase().includes(q);
+      if (!hit) return false;
+    }
+    if (typeFilter !== 'all' && (m.type || 'text') !== typeFilter) return false;
+    return true;
+  });
+
+  const totalPages = Math.max(1, Math.ceil(filteredModels.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedModels = filteredModels.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const wizardSteps = ['基本信息', '定价与限流', '转发与路由', '预览与保存'];
+
   return (
     <Box>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-        <Typography variant="body2" color="text.secondary">
-          {t('models.manager.totalModels', { count: models.length })}
-        </Typography>
-        <Button
-          variant="contained"
-          size="small"
-          startIcon={<Plus size={18} />}
-          onClick={() => handleOpenDialog()}
-        >
-          {t('common.add')}
-        </Button>
+      <PageHeader
+        title="模型管理"
+        subtitle="分步配置模型基础信息、计费限流、多端点路由策略与实时请求预览"
+        actions={
+          <Button
+            variant="contained"
+            startIcon={<Plus size={16} />}
+            onClick={() => handleOpenDialog()}
+          >
+            {t('models.manager.addModel', '添加模型')}
+          </Button>
+        }
+      />
+
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' },
+          gap: 2,
+          mb: 3,
+        }}
+      >
+        <StatCard label="模型总数" value={models.length} icon={<Sparkles size={18} />} />
+        <StatCard
+          label="已配置转发"
+          value={models.filter((m) => m.forwardingMode && m.forwardingMode !== 'none').length}
+          icon={<Cloud size={18} />}
+        />
+        <StatCard
+          label="支持多端点"
+          value={models.filter((m) => (m.targets?.length || 0) > 0).length}
+          icon={<Server size={18} />}
+        />
       </Box>
 
-      <Stack spacing={1.5}>
-          {models.map((model) => (
-            <Fade in key={model.id}>
-              <Card sx={{ backgroundColor: 'background.paper' }}>
-                <CardContent sx={{ pb: 1 }}>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      {model.icon && (
-                        <Avatar 
-                          src={model.icon} 
-                          sx={{ width: 24, height: 24, borderRadius: 0.5 }}
-                          variant="rounded"
-                        >
-                          <Image size={16} />
-                        </Avatar>
-                      )}
-                      <Typography variant="subtitle2" sx={{ fontFamily: 'monospace', fontWeight: 600 }}>
+      {/* Search & Filter bar */}
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        spacing={1.5}
+        alignItems={{ sm: 'center' }}
+        justifyContent="space-between"
+        sx={{ mb: 2.5 }}
+      >
+        <Box sx={{ flex: 1, maxWidth: { sm: 380 } }}>
+          <SearchField
+            value={searchQuery}
+            onChange={(v) => {
+              setSearchQuery(v);
+              setPage(1);
+            }}
+            placeholder="搜索模型 ID、提供商或描述..."
+            size="small"
+          />
+        </Box>
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+          {['all', 'text', 'image', 'embedding', 'rerank'].map((tp) => (
+            <Chip
+              key={tp}
+              size="small"
+              label={tp === 'all' ? '全部' : tp}
+              onClick={() => {
+                setTypeFilter(tp);
+                setPage(1);
+              }}
+              color={typeFilter === tp ? 'primary' : 'default'}
+              variant={typeFilter === tp ? 'filled' : 'outlined'}
+            />
+          ))}
+        </Stack>
+      </Stack>
+
+      <Stack spacing={1.25}>
+        {pagedModels.length === 0 ? (
+          <Card>
+            <CardContent sx={{ py: 6, textAlign: 'center' }}>
+              <Typography color="text.secondary">没有找到匹配的模型</Typography>
+            </CardContent>
+          </Card>
+        ) : (
+          pagedModels.map((model) => (
+            <Card key={model.id}>
+              <CardContent
+                sx={{
+                  p: { xs: 1.75, sm: 2 },
+                  '&:last-child': { pb: { xs: 1.75, sm: 2 } },
+                  display: 'flex',
+                  flexDirection: { xs: 'column', sm: 'row' },
+                  alignItems: { sm: 'center' },
+                  justifyContent: 'space-between',
+                  gap: 2,
+                }}
+              >
+                <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start', minWidth: 0, flex: 1 }}>
+                  <ModelIcon modelId={model.id} icon={model.icon} apiType={model.api_type} size={40} />
+                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <Typography variant="subtitle2" sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
                         {model.id}
                       </Typography>
-                    </Box>
-                    <Chip
-                      label={model.owned_by}
-                      size="small"
-                      color={ownerColors[model.owned_by] || 'default'}
-                      sx={{ borderRadius: 2 }}
-                    />
-                  </Box>
-                  {model.description && (
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5, fontSize: '0.8rem' }}>
-                      {model.description}
-                    </Typography>
-                  )}
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 0.5 }}>
-                    <Chip key="context" size="small" label={`${t('models.manager.contextLength')}: ${formatContextLength(model.context_length)}`} />
-                    {model.max_output_tokens && (
-                      <Chip key="output" size="small" label={`${t('common.output')}: ${formatContextLength(model.max_output_tokens)}`} />
+                      <Chip
+                        label={model.owned_by}
+                        size="small"
+                        color={ownerColors[model.owned_by] || 'default'}
+                        variant="outlined"
+                      />
+                      <Chip
+                        label={model.forwardingMode || 'none'}
+                        size="small"
+                        color={model.forwardingMode && model.forwardingMode !== 'none' ? 'success' : 'default'}
+                        variant="outlined"
+                      />
+                      {(model.targets?.length || 0) > 0 && (
+                        <Chip size="small" label={`${model.targets!.length} targets`} variant="outlined" />
+                      )}
+                    </Stack>
+                    {model.description && (
+                      <Typography variant="body2" color="text.secondary" noWrap sx={{ mt: 0.4 }}>
+                        {model.description}
+                      </Typography>
                     )}
-                  </Stack>
-                </CardContent>
-                <CardActions sx={{ pt: 0 }}>
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 0.75 }}>
+                      <Chip size="small" label={`上下文 ${formatContextLength(model.context_length)}`} />
+                      {model.max_output_tokens && (
+                        <Chip size="small" label={`输出 ${formatContextLength(model.max_output_tokens)}`} />
+                      )}
+                      {model.pricing?.type === 'token' && (
+                        <Chip
+                          size="small"
+                          label={`$${((model.pricing.input || 0) * 1000).toFixed(2)} / $${((model.pricing.output || 0) * 1000).toFixed(2)} /M`}
+                        />
+                      )}
+                    </Stack>
+                  </Box>
+                </Box>
+
+                <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
                   <Button
                     size="small"
-                    startIcon={<Pencil size={16} />}
+                    variant="outlined"
+                    startIcon={<Pencil size={14} />}
                     onClick={() => handleOpenDialog(model)}
                   >
                     {t('common.edit')}
                   </Button>
                   <Button
                     size="small"
+                    variant="outlined"
                     color="error"
-                    startIcon={<Trash2 size={16} />}
+                    startIcon={<Trash2 size={14} />}
                     onClick={() => handleDelete(model.id)}
                   >
                     {t('common.delete')}
                   </Button>
-                </CardActions>
-              </Card>
-            </Fade>
-          ))}
-        </Stack>
+                </Stack>
+              </CardContent>
+            </Card>
+          ))
+        )}
+      </Stack>
 
-        <Dialog 
-          open={dialogOpen} 
-          onClose={handleCloseDialog} 
-          fullWidth 
-          maxWidth="sm"
-          fullScreen={isSmall}
-        >
-          <DialogTitle>{editingModel ? t('models.manager.editModel') : t('models.manager.addModel')}</DialogTitle>
-          <DialogContent>
-            <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2 }}>
-              <Tabs value={activeTab} onChange={(_, v) => setActiveTab(v)} variant="fullWidth">
-                <Tab label={t('models.manager.basicInfo')} />
-                <Tab label={t('models.manager.advancedSettings')} />
-              </Tabs>
-            </Box>
+      {totalPages > 1 && (
+        <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
+          <Pagination
+            count={totalPages}
+            page={safePage}
+            onChange={(_, v) => setPage(v)}
+            color="primary"
+            size={isSmall ? 'small' : 'medium'}
+          />
+        </Box>
+      )}
+
+      <Dialog
+        open={dialogOpen}
+        onClose={handleCloseDialog}
+        fullWidth
+        maxWidth="md"
+        fullScreen={isSmall}
+      >
+        <DialogTitle sx={{ fontWeight: 700, pb: 1.5 }}>
+          {editingModel ? `${t('models.manager.editModel')}: ${editingModel.id}` : t('models.manager.addModel')}
+        </DialogTitle>
+        <DialogContent>
+          <Stepper nonLinear activeStep={activeTab} alternativeLabel={!isSmall} sx={{ mb: 3, pt: 1 }}>
+            {wizardSteps.map((label, idx) => (
+              <Step key={label}>
+                <StepButton onClick={() => setActiveTab(idx)}>{label}</StepButton>
+              </Step>
+            ))}
+          </Stepper>
 
             {activeTab === 0 && (
               <Stack spacing={2} sx={{ mt: 1 }}>
@@ -1032,9 +1159,11 @@ export default function ModelManager() {
                     </Button>
                   </Stack>
                 )}
+              </Stack>
+            )}
 
-                <Divider sx={{ my: 1 }} />
-
+            {activeTab === 2 && (
+              <Stack spacing={2} sx={{ mt: 1 }}>
                 <Typography variant="subtitle2" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                   <Cloud size={16} /> {t('models.manager.apiConfig')}
                 </Typography>
@@ -1199,7 +1328,11 @@ export default function ModelManager() {
                     defaultProtocol={formData.api_type}
                   />
                 )}
+              </Stack>
+            )}
 
+            {activeTab === 3 && (
+              <Stack spacing={2} sx={{ mt: 1 }}>
                 <RequestPreviewPanel
                   payload={{
                     id: formData.id || 'preview-model',
@@ -1369,15 +1502,32 @@ export default function ModelManager() {
               </Stack>
             )}
           </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 2 }}>
+          <DialogActions sx={{ px: 3, pb: 2.5, justifyContent: 'space-between' }}>
             <Button onClick={handleCloseDialog}>{t('common.cancel')}</Button>
-            <Button
-              variant="contained"
-              onClick={handleSave}
-              disabled={!formData.id.trim()}
-            >
-              {editingModel ? t('common.save') : t('common.add')}
-            </Button>
+            <Stack direction="row" spacing={1}>
+              {activeTab > 0 && (
+                <Button variant="outlined" onClick={() => setActiveTab((s) => s - 1)}>
+                  上一步
+                </Button>
+              )}
+              {activeTab < wizardSteps.length - 1 ? (
+                <Button
+                  variant="contained"
+                  onClick={() => setActiveTab((s) => s + 1)}
+                  disabled={activeTab === 0 && !formData.id.trim()}
+                >
+                  下一步
+                </Button>
+              ) : (
+                <Button
+                  variant="contained"
+                  onClick={handleSave}
+                  disabled={!formData.id.trim()}
+                >
+                  {editingModel ? t('common.save') : t('common.add')}
+                </Button>
+              )}
+            </Stack>
           </DialogActions>
         </Dialog>
       </Box>

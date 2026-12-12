@@ -1,4 +1,9 @@
 /* MD3 Emphasized motion & surface polish aligned with Modrift */
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+code, pre, kbd, samp {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}
 
 @keyframes rise-in {
   from {

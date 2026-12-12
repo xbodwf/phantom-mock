@@ -49,6 +49,8 @@ interface ChatComposerProps {
   onToggleStream: () => void;
   thinking: boolean;
   onToggleThinking: () => void;
+  reasoningEffort: 'low' | 'medium' | 'high' | 'max';
+  onOpenReasoningMenu: (anchor: HTMLElement) => void;
   enableBuiltinTools: boolean;
   onToggleBuiltinTools: () => void;
 }
@@ -77,6 +79,8 @@ export function ChatComposer({
   onToggleStream,
   thinking,
   onToggleThinking,
+  reasoningEffort,
+  onOpenReasoningMenu,
   enableBuiltinTools,
   onToggleBuiltinTools,
 }: ChatComposerProps) {
@@ -270,6 +274,29 @@ export function ChatComposer({
                 <Brain size={14} />
               </IconButton>
             </Tooltip>
+
+            {thinking && (
+              <Tooltip title="选择思考档位">
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={(e) => onOpenReasoningMenu(e.currentTarget)}
+                  disabled={isReadOnly}
+                  sx={{
+                    px: 0.75,
+                    py: 0.2,
+                    minWidth: 0,
+                    minHeight: 24,
+                    fontSize: '0.72rem',
+                    color: theme.palette.primary.main,
+                    textTransform: 'capitalize',
+                  }}
+                >
+                  {reasoningEffort}
+                  <ChevronDown size={11} style={{ marginLeft: 2 }} />
+                </Button>
+              </Tooltip>
+            )}
 
             <Tooltip title={enableBuiltinTools ? '工作区工具：开' : '工作区工具：关'}>
               <IconButton

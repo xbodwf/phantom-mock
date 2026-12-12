@@ -189,7 +189,17 @@ export function TargetListEditor({
                   </IconButton>
                 </Stack>
 
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mb: 1.5 }}>
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: {
+                      xs: '1fr',
+                      sm: target.protocol === 'google' ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)',
+                    },
+                    gap: 1.75,
+                    mb: 1.75,
+                  }}
+                >
                   <FormControl size="small" fullWidth>
                     <InputLabel>上游协议</InputLabel>
                     <Select
@@ -238,9 +248,16 @@ export function TargetListEditor({
                       </Select>
                     </FormControl>
                   )}
-                </Stack>
+                </Box>
 
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
+                    gap: 1.75,
+                    mb: 1.75,
+                  }}
+                >
                   <FormControl size="small" fullWidth>
                     <InputLabel>覆盖提供商 (可选)</InputLabel>
                     <Select
@@ -263,7 +280,9 @@ export function TargetListEditor({
                     onChange={(e) => updateAt(idx, { model: e.target.value || undefined })}
                     placeholder="留空跟随模型配置"
                   />
+                </Box>
 
+                <Stack spacing={1.5}>
                   <TextField
                     size="small"
                     fullWidth

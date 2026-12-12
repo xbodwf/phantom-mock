@@ -31,6 +31,7 @@ import {
   Avatar,
   useMediaQuery,
   useTheme,
+  Pagination,
 } from '@mui/material';
 import { Edit2, Trash2, FileText, Copy, UserPlus, Search } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -73,6 +74,8 @@ export function AdminUsersPage() {
   // 搜索和筛选状态
   const [searchText, setSearchText] = useState('');
   const [filterRole, setFilterRole] = useState('');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 15;
   const [filterEnabled, setFilterEnabled] = useState('');
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState('desc');
@@ -251,13 +254,18 @@ export function AdminUsersPage() {
             </Stack>
           </Box>
 
-          {users.length === 0 ? (
+          {(() => {
+            const totalPages = Math.max(1, Math.ceil(users.length / PAGE_SIZE));
+            const safePage = Math.min(page, totalPages);
+            const pagedUsers = users.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+            return users.length === 0 ? (
             <Typography sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
               {t('admin.noUsersFound')}
             </Typography>
           ) : isMobile ? (
+            <>
             <Stack spacing={1.5} className="stagger">
-              {users.map((u) => (
+              {pagedUsers.map((u) => (
                 <Box
                   key={u.id}
                   sx={{
@@ -300,7 +308,14 @@ export function AdminUsersPage() {
                 </Box>
               ))}
             </Stack>
+            {totalPages > 1 && (
+              <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2.5 }}>
+                <Pagination count={totalPages} page={safePage} onChange={(_, v) => setPage(v)} color="primary" size="small" />
+              </Box>
+            )}
+            </>
           ) : (
+            <>
             <TableContainer>
               <Table>
                 <TableHead>
@@ -318,7 +333,7 @@ export function AdminUsersPage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {users.map((u) => (
+                  {pagedUsers.map((u) => (
                     <TableRow key={u.id} hover>
                       <TableCell sx={{ fontWeight: 500 }}>{u.username}</TableCell>
                       <TableCell>{u.email}</TableCell>
@@ -412,7 +427,14 @@ export function AdminUsersPage() {
                 </TableBody>
               </Table>
             </TableContainer>
-          )}
+            {totalPages > 1 && (
+              <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2.5 }}>
+                <Pagination count={totalPages} page={safePage} onChange={(_, v) => setPage(v)} color="primary" />
+              </Box>
+            )}
+            </>
+          );
+          })()}
         </CardContent>
       </Card>
 

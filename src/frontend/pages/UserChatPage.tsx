@@ -103,6 +103,7 @@ export function UserChatPage() {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [modelAnchor, setModelAnchor] = useState<null | HTMLElement>(null);
   const [apiTypeAnchor, setApiTypeAnchor] = useState<null | HTMLElement>(null);
+  const [reasoningAnchor, setReasoningAnchor] = useState<null | HTMLElement>(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '' });
   const [messageQueue, setMessageQueue] = useState<Array<{ input: string; files: UploadedFile[] }>>([]);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
@@ -117,7 +118,7 @@ export function UserChatPage() {
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     temperature: 0.7,
     topP: 1,
-    maxTokens: 4096,
+    maxTokens: 0,
     stream: true,
     thinking: false,
     reasoningEffort: 'medium',
@@ -196,7 +197,7 @@ export function UserChatPage() {
       systemPrompt: currentSession.systemPrompt || DEFAULT_SYSTEM_PROMPT,
       temperature: savedExtras.temperature ?? 0.7,
       topP: savedExtras.topP ?? 1,
-      maxTokens: savedExtras.maxTokens ?? 4096,
+      maxTokens: savedExtras.maxTokens ?? 0,
       stream: currentSession.stream ?? true,
       thinking: currentSession.thinking ?? false,
       reasoningEffort: currentSession.reasoningEffort || 'medium',
@@ -634,7 +635,7 @@ export function UserChatPage() {
           sessionId,
           temperature: sessionParams.temperature,
           top_p: sessionParams.topP,
-          max_tokens: sessionParams.maxTokens,
+          ...(sessionParams.maxTokens > 0 ? { max_tokens: sessionParams.maxTokens } : {}),
           thinking: sessionParams.thinking,
           enableBuiltinTools: sessionParams.enableBuiltinTools,
         };
@@ -1318,6 +1319,8 @@ export function UserChatPage() {
               onToggleStream={() => handleUpdateParams({ ...sessionParams, stream: !sessionParams.stream })}
               thinking={sessionParams.thinking}
               onToggleThinking={() => handleUpdateParams({ ...sessionParams, thinking: !sessionParams.thinking })}
+              reasoningEffort={sessionParams.reasoningEffort}
+              onOpenReasoningMenu={(anchor) => setReasoningAnchor(anchor)}
               enableBuiltinTools={sessionParams.enableBuiltinTools}
               onToggleBuiltinTools={() =>
                 handleUpdateParams({
@@ -1436,6 +1439,37 @@ export function UserChatPage() {
           >
             <Typography variant="body2" sx={{ fontWeight: 500, fontSize: '0.82rem' }}>
               {ep.label}
+            </Typography>
+          </MenuItem>
+        ))}
+      </Menu>
+
+      {/* Reasoning Effort Selector Menu */}
+      <Menu
+        anchorEl={reasoningAnchor}
+        open={Boolean(reasoningAnchor)}
+        onClose={() => setReasoningAnchor(null)}
+        PaperProps={{ sx: { minWidth: 180 } }}
+      >
+        {[
+          { value: 'low', label: 'Low（快速）' },
+          { value: 'medium', label: 'Medium（均衡）' },
+          { value: 'high', label: 'High（深度）' },
+          { value: 'max', label: 'Max（极限）' },
+        ].map((opt) => (
+          <MenuItem
+            key={opt.value}
+            selected={opt.value === sessionParams.reasoningEffort}
+            onClick={() => {
+              handleUpdateParams({
+                ...sessionParams,
+                reasoningEffort: opt.value as ChatSessionParams['reasoningEffort'],
+              });
+              setReasoningAnchor(null);
+            }}
+          >
+            <Typography variant="body2" sx={{ fontWeight: 500, fontSize: '0.82rem' }}>
+              {opt.label}
             </Typography>
           </MenuItem>
         ))}

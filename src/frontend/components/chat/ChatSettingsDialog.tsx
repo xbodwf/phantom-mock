@@ -90,8 +90,12 @@ export function ChatSettingsDialog({ open, onClose, params, onChange }: ChatSett
             size="small"
             fullWidth
             value={params.maxTokens}
-            onChange={(e) => update('maxTokens', Math.max(64, Number(e.target.value) || 4096))}
-            inputProps={{ min: 64, max: 1048576, step: 256 }}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              update('maxTokens', Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+            }}
+            inputProps={{ min: 0, max: 1048576, step: 256 }}
+            helperText="0 表示不限制最大输出长度"
           />
 
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>

@@ -18,7 +18,8 @@ export function formatCurrencyShort(amount: number): string {
 
 /** 保留完整小数位，仅去掉尾部多余的零 */
 function rawDecimal(n: number): string {
+  if (!Number.isFinite(n)) return '0';
   const s = n.toFixed(10);
   const trimmed = s.replace(/\.?0+$/, '');
-  return trimmed.length > 1 ? trimmed : '0';
+  return trimmed || '0';
 }

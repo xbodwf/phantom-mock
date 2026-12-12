@@ -436,8 +436,23 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
             ) : (
               filteredModels.map((model) => {
                 const endpoints = getSupportedEndpoints(model.type, model.id);
-                const inputPriceM = model.pricing?.input ? model.pricing.input * 1000 : 0;
-                const outputPriceM = model.pricing?.output ? model.pricing.output * 1000 : 0;
+                const pricingType = model.pricing?.type || 'token';
+                const inputPriceM =
+                  pricingType === 'tiered'
+                    ? (model.pricing?.tiered?.baseInputPrice ?? model.pricing?.input ?? 0) * 1000
+                    : (model.pricing?.input || 0) * 1000;
+                const outputPriceM =
+                  pricingType === 'tiered'
+                    ? (model.pricing?.tiered?.baseOutputPrice ?? model.pricing?.output ?? 0) * 1000
+                    : (model.pricing?.output || 0) * 1000;
+                const priceLabel =
+                  pricingType === 'request'
+                    ? model.pricing?.perRequest
+                      ? `${formatCurrency(model.pricing.perRequest)} /req`
+                      : '免费'
+                    : inputPriceM === 0 && outputPriceM === 0
+                      ? '免费'
+                      : `${formatCurrency(inputPriceM)} / ${formatCurrency(outputPriceM)} /M`;
 
                 return (
                   <Box
@@ -523,9 +538,7 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
                           {formatContextLen(model.context_length)}
                         </Typography>
                         <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.primary' }}>
-                          {inputPriceM === 0 && outputPriceM === 0
-                            ? '免费'
-                            : `${formatCurrency(inputPriceM, 2)} / ${formatCurrency(outputPriceM, 2)} /M`}
+                          {priceLabel}
                         </Typography>
                       </Stack>
 
