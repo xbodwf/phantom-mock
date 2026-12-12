@@ -273,6 +273,15 @@ function toGoogleRequest(ir: IRRequest): any {
   if (ir.params.response_format !== undefined) {
     gc.responseMimeType = (ir.params.response_format as any)?.type === 'json_object' ? 'application/json' : 'text/plain';
   }
+  const isThinkingModel = /gemini-(2\.5|3|4)|thinking/i.test(ir.forwardModel || ir.model || '');
+  if (ir.params.thinking?.type === 'enabled') {
+    gc.thinkingConfig = {
+      includeThoughts: true,
+      ...(ir.params.thinking.budget_tokens ? { thinkingBudget: ir.params.thinking.budget_tokens } : {}),
+    };
+  } else if (ir.params.thinking?.type !== 'disabled' && isThinkingModel) {
+    gc.thinkingConfig = { includeThoughts: true };
+  }
   if (Object.keys(gc).length > 0) body.generationConfig = gc;
 
   if (ir.tools && ir.tools.length > 0) {

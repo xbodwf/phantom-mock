@@ -904,6 +904,19 @@ export const openaiAdapter: TransmuxAdapter = {
     if (body?.frequency_penalty !== undefined) params.frequency_penalty = body.frequency_penalty;
     if (body?.seed !== undefined) params.seed = body.seed;
     if (body?.response_format !== undefined) params.response_format = body.response_format;
+    const effort = body?.reasoning_effort || body?.reasoningEffort || body?.reasoning?.effort;
+    const effortBudgetMap: Record<string, number> = { low: 2048, medium: 8192, high: 16384, max: 24576 };
+    if (body?.thinking === false || body?.thinking?.type === 'disabled') {
+      params.thinking = { type: 'disabled' };
+    } else if (body?.thinking === true || effort || body?.thinkingBudgetTokens || body?.thinking?.type === 'enabled') {
+      const budget =
+        Number(body?.thinkingBudgetTokens || body?.thinking?.budget_tokens) ||
+        (typeof effort === 'string' ? effortBudgetMap[effort.toLowerCase()] : undefined);
+      params.thinking = {
+        type: 'enabled',
+        ...(budget ? { budget_tokens: budget } : {}),
+      };
+    }
     return {
       model: ctx.requestedModel,
       forwardModel: ctx.forwardModel,
