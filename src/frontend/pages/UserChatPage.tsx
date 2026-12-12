@@ -432,43 +432,6 @@ export function UserChatPage() {
     [currentSession, isReadOnly, updateSession]
   );
 
-  const handleSaveEditedMessage = useCallback(async () => {
-    if (!currentSession || !editMessageState) return;
-    const editedText = editMessageState.content.trim();
-    if (!editedText) return;
-    const truncatedBefore = currentSession.messages.slice(0, editMessageState.index);
-    const originalMsg = currentSession.messages[editMessageState.index];
-    setEditMessageState(null);
-    await sendMessage(editedText, (originalMsg?.files as UploadedFile[]) || [], truncatedBefore);
-  }, [currentSession, editMessageState, sendMessage]);
-
-  const handleResendMessage = useCallback(
-    async (message: ChatMessage, index: number) => {
-      if (!currentSession || isReadOnly || loading) return;
-      const truncatedBefore = currentSession.messages.slice(0, index);
-      await sendMessage(message.content, (message.files as UploadedFile[]) || [], truncatedBefore);
-    },
-    [currentSession, isReadOnly, loading, sendMessage]
-  );
-
-  const handleRegenerateAssistant = useCallback(
-    async (assistantIndex: number) => {
-      if (!currentSession || isReadOnly || loading) return;
-      let userIdx = -1;
-      for (let i = assistantIndex - 1; i >= 0; i--) {
-        if (currentSession.messages[i]?.role === 'user') {
-          userIdx = i;
-          break;
-        }
-      }
-      if (userIdx === -1) return;
-      const userMsg = currentSession.messages[userIdx];
-      const truncatedBefore = currentSession.messages.slice(0, userIdx);
-      await sendMessage(userMsg.content, (userMsg.files as UploadedFile[]) || [], truncatedBefore);
-    },
-    [currentSession, isReadOnly, loading, sendMessage]
-  );
-
   const handleCompress = useCallback(async () => {
     if (!currentSession || !token) return;
     setCompressing(true);
@@ -957,6 +920,43 @@ export function UserChatPage() {
       sendMessage(next.input, next.files);
     }
   }, [loading, messageQueue, currentSessionId, sendMessage]);
+
+  const handleSaveEditedMessage = useCallback(async () => {
+    if (!currentSession || !editMessageState) return;
+    const editedText = editMessageState.content.trim();
+    if (!editedText) return;
+    const truncatedBefore = currentSession.messages.slice(0, editMessageState.index);
+    const originalMsg = currentSession.messages[editMessageState.index];
+    setEditMessageState(null);
+    await sendMessage(editedText, (originalMsg?.files as UploadedFile[]) || [], truncatedBefore);
+  }, [currentSession, editMessageState, sendMessage]);
+
+  const handleResendMessage = useCallback(
+    async (message: ChatMessage, index: number) => {
+      if (!currentSession || isReadOnly || loading) return;
+      const truncatedBefore = currentSession.messages.slice(0, index);
+      await sendMessage(message.content, (message.files as UploadedFile[]) || [], truncatedBefore);
+    },
+    [currentSession, isReadOnly, loading, sendMessage]
+  );
+
+  const handleRegenerateAssistant = useCallback(
+    async (assistantIndex: number) => {
+      if (!currentSession || isReadOnly || loading) return;
+      let userIdx = -1;
+      for (let i = assistantIndex - 1; i >= 0; i--) {
+        if (currentSession.messages[i]?.role === 'user') {
+          userIdx = i;
+          break;
+        }
+      }
+      if (userIdx === -1) return;
+      const userMsg = currentSession.messages[userIdx];
+      const truncatedBefore = currentSession.messages.slice(0, userIdx);
+      await sendMessage(userMsg.content, (userMsg.files as UploadedFile[]) || [], truncatedBefore);
+    },
+    [currentSession, isReadOnly, loading, sendMessage]
+  );
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
