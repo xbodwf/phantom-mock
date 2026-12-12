@@ -1,35 +1,41 @@
-import jwt, { SignOptions } from 'jsonwebtoken';
-import bcrypt from 'bcryptjs';
+import fs from 'fs';
+import path from 'path';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
+import { EncryptJWT, jwtDecrypt, importPKCS8, importSPKI } from 'jose';
 import type { NodeTokenPayload } from './types.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
-const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'your-refresh-secret-key-change-in-production';
-// 加密密钥：优先用环境变量，否则从 JWT_SECRET 派生（保证重启后稳定）
-const TOKEN_ENCRYPTION_KEY = process.env.TOKEN_ENCRYPTION_KEY
-  ? process.env.TOKEN_ENCRYPTION_KEY.slice(0, 32)
-  : crypto.createHash('sha256').update(JWT_SECRET).digest('hex').slice(0, 32);
+/**
+ * JWE (JSON Web Encryption): payload is AES-256-GCM encrypted, and the
+ * content key is wrapped with RSA-OAEP-256 — nothing in the token is
+ * readable or forgeable without the server's RSA private key.
+ */
+const PRIVATE_KEY_PATH =
+  process.env.JWT_PRIVATE_KEY_PATH ?? path.resolve(process.cwd(), '.jwt-private.pem');
+const PUBLIC_KEY_PATH =
+  process.env.JWT_PUBLIC_KEY_PATH ?? path.resolve(process.cwd(), '.jwt-public.pem');
 
-function encryptToken(plain: string): string {
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv('aes-256-cbc', TOKEN_ENCRYPTION_KEY, iv);
-  let enc = cipher.update(plain, 'utf8', 'hex');
-  enc += cipher.final('hex');
-  return iv.toString('hex') + ':' + enc;
+function ensureKeyPair(): void {
+  if (fs.existsSync(PRIVATE_KEY_PATH) && fs.existsSync(PUBLIC_KEY_PATH)) return;
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+  fs.mkdirSync(path.dirname(PRIVATE_KEY_PATH), { recursive: true });
+  fs.writeFileSync(PRIVATE_KEY_PATH, privateKey, { mode: 0o600 });
+  fs.writeFileSync(PUBLIC_KEY_PATH, publicKey);
+  console.log(`[auth] generated RSA JWE key pair: ${PRIVATE_KEY_PATH}`);
 }
 
-function decryptToken(encrypted: string): string | null {
-  try {
-    const [ivHex, data] = encrypted.split(':');
-    if (!ivHex || !data) return null;
-    const iv = Buffer.from(ivHex, 'hex');
-    const decipher = crypto.createDecipheriv('aes-256-cbc', TOKEN_ENCRYPTION_KEY, iv);
-    let dec = decipher.update(data, 'hex', 'utf8');
-    dec += decipher.final('utf8');
-    return dec;
-  } catch {
-    return null;
-  }
+let cachedPublic: Promise<CryptoKey> | null = null;
+let cachedPrivate: Promise<CryptoKey> | null = null;
+
+function getKeys() {
+  ensureKeyPair();
+  if (!cachedPublic) cachedPublic = importSPKI(fs.readFileSync(PUBLIC_KEY_PATH, 'utf8'), 'RSA-OAEP-256');
+  if (!cachedPrivate) cachedPrivate = importPKCS8(fs.readFileSync(PRIVATE_KEY_PATH, 'utf8'), 'RSA-OAEP-256');
+  return { publicKey: cachedPublic, privateKey: cachedPrivate };
 }
 
 export interface JWTPayload {
@@ -40,101 +46,79 @@ export interface JWTPayload {
   exp?: number;
 }
 
-/**
- *生成密码哈希
- */
 export async function hashPassword(password: string): Promise<string> {
- const salt = await bcrypt.genSalt(10);
- return bcrypt.hash(password, salt);
+  const salt = await bcrypt.genSalt(10);
+  return bcrypt.hash(password, salt);
 }
 
-/**
- * 验证密码
- */
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
- return bcrypt.compare(password, hash);
+  return bcrypt.compare(password, hash);
 }
 
-/**
- * 生成加密 JWT token（payload 对外不可见）
- */
-export function generateToken(payload: Omit<JWTPayload, 'iat' | 'exp'>, expiresIn: string = '24h'): string {
-  const jwtToken = jwt.sign(payload, JWT_SECRET, { expiresIn } as SignOptions);
-  return encryptToken(jwtToken);
+async function encryptJwe(payload: Record<string, unknown>, expiresIn: string): Promise<string> {
+  const clean = JSON.parse(JSON.stringify(payload));
+  const publicKey = await getKeys().publicKey;
+  return new EncryptJWT(clean)
+    .setProtectedHeader({ alg: 'RSA-OAEP-256', enc: 'A256GCM' })
+    .setIssuedAt()
+    .setExpirationTime(expiresIn)
+    .encrypt(publicKey);
 }
 
-/**
- *生成刷新 token
- */
-export function generateRefreshToken(userId: string, expiresIn: string = '7d'): string {
-  const jwtToken = jwt.sign({ userId }, JWT_REFRESH_SECRET, { expiresIn } as SignOptions);
-  return encryptToken(jwtToken);
-}
-
-/**
- * 验证加密 JWT token
- */
-export function verifyToken(token: string): JWTPayload | null {
+async function decryptJwe(token: string): Promise<Record<string, any> | null> {
   try {
-    const decrypted = decryptToken(token);
-    if (!decrypted) return null;
-    const decoded = jwt.verify(decrypted, JWT_SECRET) as JWTPayload;
-    return decoded;
+    const privateKey = await getKeys().privateKey;
+    const { payload } = await jwtDecrypt(token, privateKey);
+    return payload as Record<string, any>;
   } catch {
     return null;
   }
 }
 
-/**
- *生成节点连接 token
- */
-export function generateNodeToken(
+export async function generateToken(
+  payload: Omit<JWTPayload, 'iat' | 'exp'>,
+  expiresIn: string = process.env.JWT_TTL || '24h',
+): Promise<string> {
+  return encryptJwe({ ...payload, tokenType: 'access' }, expiresIn);
+}
+
+export async function generateRefreshToken(userId: string, expiresIn: string = '7d'): Promise<string> {
+  return encryptJwe({ userId, tokenType: 'refresh' }, expiresIn);
+}
+
+export async function verifyToken(token: string): Promise<JWTPayload | null> {
+  const payload = await decryptJwe(token);
+  if (!payload || !payload.userId) return null;
+  if (payload.tokenType && payload.tokenType !== 'access') return null;
+  return payload as JWTPayload;
+}
+
+export async function generateNodeToken(
   payload: { nodeId: string; tokenVersion: number },
   expiresIn: string = '30d',
-): string {
-  const jwtToken = jwt.sign(
-    { nodeId: payload.nodeId, role: 'node', tokenVersion: payload.tokenVersion },
-    JWT_SECRET,
-    { expiresIn } as SignOptions,
+): Promise<string> {
+  return encryptJwe(
+    { nodeId: payload.nodeId, role: 'node', tokenVersion: payload.tokenVersion, tokenType: 'node' },
+    expiresIn,
   );
-  return encryptToken(jwtToken);
 }
 
-/**
- * 验证节点连接 token
- */
-export function verifyNodeToken(token: string): NodeTokenPayload | null {
-  try {
-    const decrypted = decryptToken(token);
-    if (!decrypted) return null;
-    const decoded = jwt.verify(decrypted, JWT_SECRET) as NodeTokenPayload;
-    if (decoded.role !== 'node' || !decoded.nodeId) return null;
-    return decoded;
-  } catch {
-    return null;
-  }
+export async function verifyNodeToken(token: string): Promise<NodeTokenPayload | null> {
+  const payload = await decryptJwe(token);
+  if (!payload || payload.role !== 'node' || !payload.nodeId) return null;
+  return payload as NodeTokenPayload;
 }
 
-/**
- * 验证刷新 token
- */
-export function verifyRefreshToken(token: string): { userId: string } | null {
-  try {
-    const decrypted = decryptToken(token);
-    if (!decrypted) return null;
-    const decoded = jwt.verify(decrypted, JWT_REFRESH_SECRET) as { userId: string };
-    return decoded;
-  } catch {
-    return null;
-  }
+export async function verifyRefreshToken(token: string): Promise<{ userId: string } | null> {
+  const payload = await decryptJwe(token);
+  if (!payload || !payload.userId) return null;
+  if (payload.tokenType && payload.tokenType !== 'refresh') return null;
+  return { userId: String(payload.userId) };
 }
 
-/**
- * 从 Authorization header 中提取 token
- */
 export function extractTokenFromHeader(authHeader?: string): string | null {
- if (!authHeader) return null;
- const parts = authHeader.split(' ');
- if (parts.length !==2 || parts[0] !== 'Bearer') return null;
- return parts[1];
+  if (!authHeader) return null;
+  const parts = authHeader.split(' ');
+  if (parts.length !== 2 || parts[0] !== 'Bearer') return null;
+  return parts[1];
 }

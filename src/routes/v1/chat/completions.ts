@@ -296,6 +296,7 @@ async function recordUsageAndApplyBilling(params: {
  promptTokens: number;
  completionTokens: number;
  totalTokens: number;
+ cacheReadTokens?: number;
  requestId: string;
 }) {
  const {
@@ -307,10 +308,11 @@ async function recordUsageAndApplyBilling(params: {
  promptTokens,
  completionTokens,
  totalTokens,
+ cacheReadTokens,
  requestId,
  } = params;
 
- const grossCost = calculateCost(promptTokens, completionTokens, model);
+ const grossCost = calculateCost(promptTokens, completionTokens, model, cacheReadTokens || 0);
  let commissionCost =0;
  let providerUserId: string | undefined;
  let providerUid: string | undefined;
@@ -538,6 +540,29 @@ async function handleChatRequest(
   console.log('[Forwarder] 流式转发（transmux pipeline）');
 
   let forwarded = false;
+  let streamUsage: { input_tokens: number; output_tokens: number; total_tokens: number; cache_read_tokens?: number } | undefined;
+  let streamBilled = false;
+  const finalizeStreamBilling = () => {
+    if (streamBilled || !streamUsage || !userId || !apiKeyId) return;
+    streamBilled = true;
+    const total = streamUsage.total_tokens || (streamUsage.input_tokens + streamUsage.output_tokens);
+    recordModelTpmUsage(body.model, total, userId);
+    recordUsageAndApplyBilling({
+      userId,
+      apiKeyId,
+      model,
+      modelName: body.model,
+      endpoint: 'chat',
+      promptTokens: streamUsage.input_tokens,
+      completionTokens: streamUsage.output_tokens,
+      totalTokens: total,
+      cacheReadTokens: streamUsage.cache_read_tokens || 0,
+      requestId,
+    }).catch(err => console.error('[Billing] Stream billing error:', err));
+  };
+  res.once('finish', finalizeStreamBilling);
+  res.once('close', finalizeStreamBilling);
+
   try {
   forwarded = await transmuxForwardStream({
   model: runtimeModel,
@@ -545,7 +570,11 @@ async function handleChatRequest(
   body,
   requestedModel: body.model,
   stream: true,
-  }, res);
+  }, res, (info) => {
+    if (info.usage && (info.usage.input_tokens > 0 || info.usage.output_tokens > 0)) {
+      streamUsage = info.usage;
+    }
+  });
   } catch (error: any) {
   console.error('[Forwarder] 流式转发失败:', error.message);
   }
@@ -669,7 +698,15 @@ async function handleChatRequest(
   console.log('[Forwarder] AI 转发成功');
 
   const forwardResponse = raceResult.result.response;
-  const totalFwdTokens = (forwardResponse.usage?.prompt_tokens ||0) + (forwardResponse.usage?.completion_tokens ||0);
+  const promptTokensFwd = forwardResponse.usage?.prompt_tokens ?? forwardResponse.usageMetadata?.promptTokenCount ?? 0;
+  const completionTokensFwd = forwardResponse.usage?.completion_tokens ?? forwardResponse.usageMetadata?.candidatesTokenCount ?? 0;
+  const totalFwdTokens = forwardResponse.usage?.total_tokens ?? (promptTokensFwd + completionTokensFwd);
+  const cacheReadFwd =
+    forwardResponse.usage?.prompt_tokens_details?.cached_tokens
+    ?? forwardResponse.usage?.input_tokens_details?.cached_tokens
+    ?? forwardResponse.usage?.cache_read_input_tokens
+    ?? forwardResponse.usageMetadata?.cachedContentTokenCount
+    ?? 0;
   recordModelTpmUsage(body.model, totalFwdTokens, userId);
 
   if (userId && apiKeyId) {
@@ -679,9 +716,10 @@ async function handleChatRequest(
   model,
   modelName: body.model,
   endpoint: 'chat',
-  promptTokens: forwardResponse.usage?.prompt_tokens ||0,
-  completionTokens: forwardResponse.usage?.completion_tokens ||0,
+  promptTokens: promptTokensFwd,
+  completionTokens: completionTokensFwd,
   totalTokens: totalFwdTokens,
+  cacheReadTokens: cacheReadFwd,
   requestId,
   });
   }

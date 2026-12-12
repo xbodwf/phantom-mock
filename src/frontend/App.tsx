@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { ThemeProvider, CssBaseline, Box, Typography } from '@mui/material';
+import { ThemeProvider, CssBaseline, Box, Typography, Snackbar, Alert } from '@mui/material';
 import { createMd3Theme } from './theme/createAppTheme';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { ServerProvider } from './contexts/ServerContext';
@@ -114,6 +114,15 @@ function ModelMarketplaceWrapper() {
 // 内部应用组件 - 使用 ThemeContext
 function AppContent() {
   const { theme } = useTheme();
+  const [forbiddenMsg, setForbiddenMsg] = useState<string | null>(null);
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      setForbiddenMsg(detail || '权限不足');
+    };
+    window.addEventListener('pm:forbidden', handler);
+    return () => window.removeEventListener('pm:forbidden', handler);
+  }, []);
   const muiTheme = useMemo(
     () => createMd3Theme(theme.mode as 'light' | 'dark', theme.primaryColor),
     [theme.mode, theme.primaryColor],
@@ -152,11 +161,9 @@ function AppContent() {
             <Route
               path="/models"
               element={
-                <ProtectedRoute>
-                  <UserLayout>
-                    <ModelMarketplaceWrapper />
-                  </UserLayout>
-                </ProtectedRoute>
+                <UserLayout>
+                  <ModelMarketplaceWrapper />
+                </UserLayout>
               }
             />
             <Route
@@ -381,8 +388,8 @@ function AppContent() {
             {/* 管理员控制台重定向 */}
             <Route path="/console" element={<Navigate to="/console/dashboard" replace />} />
 
-            {/* 默认重定向 */}
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            {/* 默认重定向到公开的模型广场 */}
+            <Route path="/" element={<Navigate to="/models" replace />} />
 
             {/* 404 捕获所有未定义的路由 */}
             <Route path="*" element={<NotFoundPage />} />
@@ -392,6 +399,16 @@ function AppContent() {
         </ChatProvider>
         </SidebarProvider>
       </AuthProvider>
+      <Snackbar
+        open={!!forbiddenMsg}
+        autoHideDuration={4000}
+        onClose={() => setForbiddenMsg(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+      >
+        <Alert severity="warning" variant="filled" onClose={() => setForbiddenMsg(null)}>
+          {forbiddenMsg}
+        </Alert>
+      </Snackbar>
     </ThemeProvider>
   );
 }

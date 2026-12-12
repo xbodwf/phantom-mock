@@ -185,6 +185,7 @@ function fromOpenAIResponse(body: any, ctx: AdapterContext): IRResponse {
           input_tokens: usage.prompt_tokens ?? 0,
           output_tokens: usage.completion_tokens ?? 0,
           total_tokens: usage.total_tokens ?? 0,
+          ...(usage.prompt_tokens_details?.cached_tokens ? { cache_read_tokens: usage.prompt_tokens_details.cached_tokens } : {}),
         }
       : undefined,
   };
@@ -236,6 +237,7 @@ function fromOpenAIStreamEvent(payload: any, state: StreamState, ctx: AdapterCon
         input_tokens: payload.usage.prompt_tokens ?? 0,
         output_tokens: payload.usage.completion_tokens ?? 0,
         total_tokens: payload.usage.total_tokens ?? 0,
+        ...(payload.usage.prompt_tokens_details?.cached_tokens ? { cache_read_tokens: payload.usage.prompt_tokens_details.cached_tokens } : {}),
       },
       finish_reason: choice?.finish_reason ?? null,
     });
@@ -462,6 +464,7 @@ function fromOpenAIResponsesUpstream(body: any, ctx: AdapterContext): IRResponse
           input_tokens: usage.input_tokens ?? 0,
           output_tokens: usage.output_tokens ?? 0,
           total_tokens: usage.total_tokens ?? 0,
+          ...(usage.input_tokens_details?.cached_tokens ? { cache_read_tokens: usage.input_tokens_details.cached_tokens } : {}),
         }
       : undefined,
   };
@@ -509,6 +512,7 @@ function fromOpenAIResponsesStreamEvent(payload: any, state: StreamState, ctx: A
           input_tokens: usage.input_tokens ?? 0,
           output_tokens: usage.output_tokens ?? 0,
           total_tokens: usage.total_tokens ?? 0,
+          ...(usage.input_tokens_details?.cached_tokens ? { cache_read_tokens: usage.input_tokens_details.cached_tokens } : {}),
         },
       });
     }

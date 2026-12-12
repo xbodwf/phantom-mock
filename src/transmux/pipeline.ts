@@ -136,11 +136,22 @@ export async function transmuxCall(
 /**
  * 流式管线：上游 SSE -> IR -> 入口协议 SSE
  */
+export interface StreamDataInfo {
+  content: string;
+  reasoningContent?: string | null;
+  usage?: {
+    input_tokens: number;
+    output_tokens: number;
+    total_tokens: number;
+    cache_read_tokens?: number;
+  };
+}
+
 export async function transmuxStream(
   target: TransmuxTarget,
   request: TransmuxRequest,
   res: Response,
-  onStreamData?: (info: { content: string; reasoningContent?: string | null }) => void,
+  onStreamData?: (info: StreamDataInfo) => void,
 ): Promise<void> {
   const adapter = getAdapter(target.protocol);
   const entryAdapter = getAdapter(request.entryProtocol);
@@ -209,6 +220,9 @@ export async function transmuxStream(
       if (evt.type === 'reasoning') {
         reasoningBuf += evt.text;
         onStreamData?.({ content: '', reasoningContent: evt.text });
+      }
+      if (evt.type === 'usage' && evt.usage) {
+        onStreamData?.({ content: '', usage: evt.usage });
       }
     }
   };

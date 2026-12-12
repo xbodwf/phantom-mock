@@ -407,7 +407,7 @@ export default function ModelManager() {
         id: model.id,
         owned_by: model.owned_by,
         description: model.description || '',
-        type: model.type || 'text',
+        type: (model.type === 'responses' ? 'text' : model.type || 'text') as FormData['type'],
         context_length: model.context_length || 1048576,
         aliases: model.aliases?.join(', ') || '',
         max_output_tokens: model.max_output_tokens || 8192,
@@ -728,7 +728,6 @@ export default function ModelManager() {
                     <MenuItem value="stt">STT</MenuItem>
                     <MenuItem value="embedding">Embedding</MenuItem>
                     <MenuItem value="rerank">Rerank</MenuItem>
-                    <MenuItem value="responses">Responses</MenuItem>
                   </Select>
                 </FormControl>
 
@@ -847,12 +846,13 @@ export default function ModelManager() {
                 {formData.pricing_type === 'token' ? (
                   <Stack direction="row" spacing={2}>
                     <TextField
-                      label={formData.pricing_type === 'tiered' ? '基础输入价格 (每K tokens)' : t('models.manager.inputPrice')}
+                      label={t('models.manager.inputPrice')}
                       type="number"
                       value={formData.pricing_input}
                       onChange={(e) => setFormData({ ...formData, pricing_input: parseFloat(e.target.value) || 0 })}
                       size="small"
                       inputProps={{ min: 0, step: 0.0001 }}
+                      helperText={`前端展示: $${(formData.pricing_input * 1000).toFixed(2)}/M toks`}
                     />
                     <TextField
                       label={t('models.manager.cacheReadPrice', '输入(缓存命中)')}
@@ -861,14 +861,16 @@ export default function ModelManager() {
                       onChange={(e) => setFormData({ ...formData, pricing_cache_read: parseFloat(e.target.value) || 0 })}
                       size="small"
                       inputProps={{ min: 0, step: 0.0001 }}
+                      helperText={`前端展示: $${(formData.pricing_cache_read * 1000).toFixed(2)}/M toks`}
                     />
                     <TextField
-                      label={formData.pricing_type === 'tiered' ? '基础输出价格 (每K tokens)' : t('models.manager.outputPrice')}
+                      label={t('models.manager.outputPrice')}
                       type="number"
                       value={formData.pricing_output}
                       onChange={(e) => setFormData({ ...formData, pricing_output: parseFloat(e.target.value) || 0 })}
                       size="small"
                       inputProps={{ min: 0, step: 0.0001 }}
+                      helperText={`前端展示: $${(formData.pricing_output * 1000).toFixed(2)}/M toks`}
                     />
                   </Stack>
                 ) : formData.pricing_type === 'request' ? (

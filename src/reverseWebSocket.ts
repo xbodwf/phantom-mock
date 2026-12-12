@@ -112,7 +112,7 @@ export function initNodeWebSocket(server: import('http').Server, path: string = 
       return;
     }
 
-    const tokenPayload = verifyNodeToken(nodeCredential);
+    const tokenPayload = await verifyNodeToken(nodeCredential);
     let node = tokenPayload ? getNodeById(tokenPayload.nodeId) : getNodeByKey(nodeCredential);
     if (!node) {
       console.log('[Node WS] 拒绝连接: 无效的节点凭证');

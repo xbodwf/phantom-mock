@@ -13,7 +13,7 @@ import { selectModelTarget, applyModelTarget } from '../forwarding/targets.js';
 import { endpointForTarget, buildForwardHeaders } from '../forwarding/urlAndHeaders.js';
 import { getProviderById } from '../storage.js';
 import type { TransmuxProtocol, TransmuxAdapter } from './types.js';
-import { transmuxCall, transmuxStream, type TransmuxTarget } from './pipeline.js';
+import { transmuxCall, transmuxStream, type StreamDataInfo, type TransmuxTarget } from './pipeline.js';
 import { getAdapter } from './registry.js';
 import { openaiAdapter as openaiAdapterRef } from './adapters/openai.js';
 
@@ -155,7 +155,7 @@ export async function transmuxForward(opts: TransmuxForwardOptions): Promise<Tra
 export async function transmuxForwardStream(
   opts: TransmuxForwardOptions,
   res: Response,
-  onStreamData?: (info: { content: string; reasoningContent?: string | null }) => void,
+  onStreamData?: (info: StreamDataInfo) => void,
 ): Promise<boolean> {
   const resolved = resolveTarget(opts.model, opts.entryVariant, true);
   if (!resolved) return false;
@@ -202,7 +202,7 @@ async function passthroughStream(
   target: TransmuxTarget,
   forwardBody: any,
   res: Response,
-  onStreamData?: (info: { content: string; reasoningContent?: string | null }) => void,
+  onStreamData?: (info: StreamDataInfo) => void,
 ): Promise<boolean> {
   try {
     const response = await axios.post(target.url, forwardBody, {
@@ -227,6 +227,44 @@ async function passthroughStream(
     response.data.on('data', (chunk: Buffer) => {
       if (clientClosed) return;
       res.write(chunk);
+      if (onStreamData) {
+        // Best-effort extract usage from passthrough SSE chunks for accurate cache billing
+        const text = chunk.toString('utf8');
+        for (const line of text.split('\n')) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payloadStr = trimmed.slice(5).trim();
+          if (!payloadStr.startsWith('{')) continue;
+          try {
+            const p = JSON.parse(payloadStr);
+            if (p.usage) {
+              onStreamData({
+                content: '',
+                usage: {
+                  input_tokens: p.usage.prompt_tokens ?? p.usage.input_tokens ?? 0,
+                  output_tokens: p.usage.completion_tokens ?? p.usage.output_tokens ?? 0,
+                  total_tokens: p.usage.total_tokens ?? ((p.usage.prompt_tokens ?? p.usage.input_tokens ?? 0) + (p.usage.completion_tokens ?? p.usage.output_tokens ?? 0)),
+                  cache_read_tokens:
+                    p.usage.prompt_tokens_details?.cached_tokens
+                    ?? p.usage.input_tokens_details?.cached_tokens
+                    ?? p.usage.cache_read_input_tokens
+                    ?? 0,
+                },
+              });
+            } else if (p.usageMetadata) {
+              onStreamData({
+                content: '',
+                usage: {
+                  input_tokens: p.usageMetadata.promptTokenCount ?? 0,
+                  output_tokens: p.usageMetadata.candidatesTokenCount ?? 0,
+                  total_tokens: p.usageMetadata.totalTokenCount ?? 0,
+                  cache_read_tokens: p.usageMetadata.cachedContentTokenCount ?? 0,
+                },
+              });
+            }
+          } catch { /* ignore partial chunk */ }
+        }
+      }
     });
     response.data.on('end', () => {
       if (!clientClosed) res.end();

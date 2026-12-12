@@ -6,3 +6,5 @@ backups
 *.log
 .DS_Store
 .env
+.jwt-private.pem
+.jwt-public.pem

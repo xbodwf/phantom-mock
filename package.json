@@ -54,6 +54,7 @@
     "highlight.js": "^11.11.1",
     "i18next": "^25.8.18",
     "i18next-browser-languagedetector": "^8.2.1",
+    "jose": "^6.3.1",
     "js-tiktoken": "^1.0.21",
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.469.0",

@@ -303,6 +303,7 @@ function fromGoogleResponse(body: any, ctx: AdapterContext): IRResponse {
           input_tokens: usage.promptTokenCount ?? 0,
           output_tokens: usage.candidatesTokenCount ?? 0,
           total_tokens: usage.totalTokenCount ?? 0,
+          ...(usage.cachedContentTokenCount ? { cache_read_tokens: usage.cachedContentTokenCount } : {}),
         }
       : undefined,
   };
@@ -353,6 +354,7 @@ function fromGoogleStreamEvent(payload: any, state: StreamState, ctx: AdapterCon
         input_tokens: usage.promptTokenCount ?? 0,
         output_tokens: usage.candidatesTokenCount ?? 0,
         total_tokens: usage.totalTokenCount ?? 0,
+        ...(usage.cachedContentTokenCount ? { cache_read_tokens: usage.cachedContentTokenCount } : {}),
       },
       finish_reason: candidates[0]?.finishReason ?? null,
     });

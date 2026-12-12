@@ -187,13 +187,13 @@ router.post('/register', async (req: Request, res: Response) => {
     }
 
     // 生成 token
-    const token = generateToken({
+    const token = await generateToken({
       userId: user.id,
       username: user.username,
       role: user.role,
     });
 
-    const refreshToken = generateRefreshToken(user.id);
+    const refreshToken = await generateRefreshToken(user.id);
 
     res.status(201).json({
       user: {
@@ -257,13 +257,13 @@ router.post('/login', async (req: Request, res: Response) => {
     await updateUser(user.id, { lastLoginAt: Date.now() });
 
     // 生成 token
-    const token = generateToken({
+    const token = await generateToken({
       userId: user.id,
       username: user.username,
       role: user.role,
     });
 
-    const refreshToken = generateRefreshToken(user.id);
+    const refreshToken = await generateRefreshToken(user.id);
 
     res.json({
       user: {
@@ -298,7 +298,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Missing refresh token' });
     }
 
-    const payload = verifyRefreshToken(refreshToken);
+    const payload = await verifyRefreshToken(refreshToken);
     if (!payload) {
       return res.status(401).json({ error: 'Invalid refresh token' });
     }
@@ -309,7 +309,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'User not found' });
     }
 
-    const newToken = generateToken({
+    const newToken = await generateToken({
       userId: user.id,
       username: user.username,
       role: user.role,

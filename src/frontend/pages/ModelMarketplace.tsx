@@ -19,7 +19,9 @@ import {
   Snackbar,
   InputAdornment,
 } from '@mui/material';
-import { Search, X } from 'lucide-react';
+import { Search, X, MessageSquare, BookOpen, Key, Sparkles } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
 import { ModelCard } from '../components/ModelCard';
 import { copyToClipboard } from '../utils/clipboard';
 import type { Model } from '../../types.js';
@@ -30,7 +32,8 @@ import { formatCurrency } from '../utils/currency';
 function getSupportedEndpoints(modelType?: string, modelId?: string): string[] {
   const model = modelId || '{model_id}';
   const endpoints: Record<string, string[]> = {
-    text: ['/v1/chat/completions', '/v1/completions', '/v1/messages', `/v1beta/models/${model}:generateContent`, `/v1beta/models/${model}:streamGenerateContent`],
+    text: ['/v1/chat/completions', '/v1/responses', '/v1/messages', `/v1beta/models/${model}:generateContent`, `/v1beta/models/${model}:streamGenerateContent`],
+    responses: ['/v1/chat/completions', '/v1/responses', '/v1/messages', `/v1beta/models/${model}:generateContent`, `/v1beta/models/${model}:streamGenerateContent`],
     image: ['/v1/images/generations', '/v1/images/edits', `/v1beta/models/${model}:generateContent`],
     embedding: ['/v1/embeddings', `/v1beta/models/${model}:embedContent`],
     video: ['/v1/videos/generations', `/v1beta/models/${model}:generateContent`],
@@ -49,6 +52,8 @@ interface ModelMarketplaceProps {
 
 export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedProvider, setSelectedProvider] = useState<string>('all');
@@ -151,14 +156,76 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
 
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
-      {/* 标题 */}
-      <Box sx={{ mb: 4 }}>
-        <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>
-          {t('models.title')}
-        </Typography>
-        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-          {t('models.subtitle', { count: models.length })}
-        </Typography>
+      {/* Material You Hero Banner */}
+      <Box
+        sx={{
+          mb: 4,
+          p: { xs: 2.5, md: 3.5 },
+          borderRadius: 4,
+          bgcolor: 'surfaceContainerHigh',
+          border: '1px solid',
+          borderColor: 'outlineVariant',
+          display: 'flex',
+          flexDirection: { xs: 'column', md: 'row' },
+          alignItems: { xs: 'flex-start', md: 'center' },
+          justifyContent: 'space-between',
+          gap: 3,
+        }}
+      >
+        <Box sx={{ maxWidth: 680 }}>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+            <Chip
+              icon={<Sparkles size={14} />}
+              label="Unified AI Gateway"
+              size="small"
+              sx={{
+                bgcolor: 'primaryContainer',
+                color: 'onPrimaryContainer',
+                fontWeight: 700,
+              }}
+            />
+            <Chip size="small" variant="outlined" label={`${models.length} 个可用模型`} />
+          </Stack>
+          <Typography variant="h4" sx={{ fontWeight: 800, mb: 1, letterSpacing: '-0.02em' }}>
+            {t('models.title')}
+          </Typography>
+          <Typography variant="body1" sx={{ color: 'text.secondary', mb: 2, lineHeight: 1.6 }}>
+            任意入口协议（OpenAI Chat / Responses · Anthropic Messages · Google Gemini）一键路由至全网模型，透明按百万 Token 计费。
+          </Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Chip size="small" label="/v1/chat/completions" variant="outlined" />
+            <Chip size="small" label="/v1/responses" variant="outlined" />
+            <Chip size="small" label="/v1/messages" variant="outlined" />
+            <Chip size="small" label="/v1beta/models" variant="outlined" />
+          </Stack>
+        </Box>
+
+        <Stack direction={{ xs: 'row', md: 'column' }} spacing={1.25} sx={{ flexShrink: 0, width: { xs: '100%', md: 190 } }}>
+          <Button
+            variant="contained"
+            startIcon={<MessageSquare size={16} />}
+            onClick={() => navigate(user ? '/chat' : '/login?redirect=/chat')}
+            fullWidth
+          >
+            {user ? '打开在线对话' : '登录后对话'}
+          </Button>
+          <Button
+            variant="outlined"
+            startIcon={<Key size={16} />}
+            onClick={() => navigate(user ? '/keys' : '/login?redirect=/keys')}
+            fullWidth
+          >
+            {user ? '管理 API Key' : '登录获取 Key'}
+          </Button>
+          <Button
+            variant="text"
+            startIcon={<BookOpen size={16} />}
+            onClick={() => navigate('/docs')}
+            fullWidth
+          >
+            接入文档
+          </Button>
+        </Stack>
       </Box>
 
       {/* 搜索和过滤 */}
@@ -269,17 +336,17 @@ export function ModelMarketplace({ models, onSelectModel }: ModelMarketplaceProp
                           <>
                             {selectedModel.pricing.input && (
                               <Typography variant="body2">
-                                {t('models.details.input')}: {formatCurrency(selectedModel.pricing.input)}/{selectedModel.pricing.unit || 'K'} {t('models.details.tokens')}
+                                {t('models.details.input')}: {formatCurrency(selectedModel.pricing.unit === 'M' ? selectedModel.pricing.input : selectedModel.pricing.input * 1000)}/M toks
                               </Typography>
                             )}
                             {selectedModel.pricing.output && (
                               <Typography variant="body2">
-                                {t('models.details.output')}: {formatCurrency(selectedModel.pricing.output)}/{selectedModel.pricing.unit || 'K'} {t('models.details.tokens')}
+                                {t('models.details.output')}: {formatCurrency(selectedModel.pricing.unit === 'M' ? selectedModel.pricing.output : selectedModel.pricing.output * 1000)}/M toks
                               </Typography>
                             )}
                             {selectedModel.pricing.cacheRead ? (
                               <Typography variant="body2">
-                                {t('models.details.cacheRead')}: {formatCurrency(selectedModel.pricing.cacheRead)}/{selectedModel.pricing.unit || 'K'} {t('models.details.tokens')}
+                                {t('models.details.cacheRead')}: {formatCurrency(selectedModel.pricing.unit === 'M' ? selectedModel.pricing.cacheRead : selectedModel.pricing.cacheRead * 1000)}/M toks
                               </Typography>
                             ) : null}
                           </>

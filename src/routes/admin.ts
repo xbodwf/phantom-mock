@@ -795,7 +795,7 @@ router.post('/nodes/:id/token', authMiddleware, adminMiddleware, async (req: Aut
  }
  }
 
- const token = generateNodeToken({
+ const token = await generateNodeToken({
  nodeId: id,
  tokenVersion: nextTokenVersion,
  });

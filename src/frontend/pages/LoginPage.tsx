@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   Container,
   Box,
@@ -23,6 +23,9 @@ import { useErrorHandler } from '../utils/errorHandler';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawRedirect = searchParams.get('redirect') || '/dashboard';
+  const redirectTarget = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/dashboard';
   const { login, user } = useAuth();
   const { t } = useTranslation();
   const { handleError } = useErrorHandler();
@@ -34,9 +37,9 @@ export function LoginPage() {
   // 检查用户是否已登录，如果已登录则重定向
   useEffect(() => {
     if (user) {
-      navigate('/dashboard', { replace: true });
+      navigate(redirectTarget, { replace: true });
     }
-  }, [user, navigate]);
+  }, [user, navigate, redirectTarget]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,7 +56,7 @@ export function LoginPage() {
       login(response.data.token, response.data.user);
 
       // 所有用户登录后都跳转到用户仪表板
-      navigate('/dashboard');
+      navigate(redirectTarget);
     } catch (err: any) {
       const errorMessage = handleError(err, false);
       setError(errorMessage);

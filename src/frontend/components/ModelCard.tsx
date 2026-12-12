@@ -45,10 +45,10 @@ export function ModelCard({ model, onSelect, onPreview }: ModelCardProps) {
   const formatPrice = (price?: number, unit?: string, type?: string) => {
     if (!price) return t('models.free');
     if (type === 'request') {
-      return `${formatCurrency(price)}/request`;
+      return `${formatCurrency(price)}/req`;
     }
-    const unitLabel = unit === 'M' ? '/M tokens' : '/K tokens';
-    return `${formatCurrency(price)}${unitLabel}`;
+    const perMillion = unit === 'M' ? price : price * 1000;
+    return `${formatCurrency(perMillion)}/M toks`;
   };
 
   return (
@@ -87,16 +87,15 @@ export function ModelCard({ model, onSelect, onPreview }: ModelCardProps) {
               sx={{
                 width: 48,
                 height: 48,
-                borderRadius: '12px',
-                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                borderRadius: 3,
+                bgcolor: 'primaryContainer',
+                color: 'onPrimaryContainer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 flexShrink: 0,
-                color: '#ffffff',
-                fontSize: '1.2rem',
+                fontSize: '1.1rem',
                 fontWeight: 700,
-                boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)',
               }}
             >
               {getModelInitials(model.id)}
@@ -175,7 +174,7 @@ export function ModelCard({ model, onSelect, onPreview }: ModelCardProps) {
               {model.pricing.tieredPricing.tiers.slice(0, 3).map((tier, index) => (
                 <Typography key={index} variant="caption" color="text.secondary">
                   {tier.min.toLocaleString()}-{tier.max ? tier.max.toLocaleString() : '∞'}: {tier.pricePerToken !== undefined
-                    ? `${formatCurrency(tier.pricePerToken)}/K tokens`
+                    ? `${formatCurrency(tier.pricePerToken * 1000)}/M toks`
                     : `in x${tier.inputMultiplier ?? 1}, out x${tier.outputMultiplier ?? 1}`}
                 </Typography>
               ))}
