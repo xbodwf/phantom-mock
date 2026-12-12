@@ -28,6 +28,7 @@ import {
   Info,
   Zap,
   Layers,
+  GitFork,
 } from 'lucide-react';
 import { ModelIcon } from '../../components/ModelIcon';
 import ReactMarkdown from 'react-markdown';
@@ -631,10 +632,13 @@ interface MessageBubbleProps {
   isLoading: boolean;
   isLastMessage: boolean;
   isReadOnly: boolean;
+  isPublicSession?: boolean;
   onCopy: () => void;
   onDelete: () => void;
   onEdit: () => void;
   onResend: () => void;
+  onRegenerate: () => void;
+  onFork?: () => void;
   onImagePreview: (url: string) => void;
   onInfo?: () => void;
 }
@@ -646,10 +650,13 @@ export const MessageBubble = memo(function MessageBubble({
   isLoading,
   isLastMessage,
   isReadOnly,
+  isPublicSession,
   onCopy,
   onDelete,
   onEdit,
   onResend,
+  onRegenerate,
+  onFork,
   onImagePreview,
   onInfo,
 }: MessageBubbleProps) {
@@ -668,20 +675,21 @@ export const MessageBubble = memo(function MessageBubble({
   }, [message.content, message.thinking, isUser]);
 
   if (isUser) {
+    const isDark = theme.palette.mode === 'dark';
     return (
       <Box
         sx={{
           display: 'flex',
-          flexDirection: 'column',
-          mb: 2,
+          justifyContent: 'flex-end',
+          mb: 2.25,
           px: { xs: 1.5, sm: 2.5 },
         }}
         onMouseEnter={() => setShowActions(true)}
         onMouseLeave={() => setShowActions(false)}
       >
-        <Box sx={{ width: '100%', minWidth: 0 }}>
+        <Box sx={{ maxWidth: { xs: '86%', sm: '72%' }, minWidth: 0 }}>
           {message.files && message.files.length > 0 && (
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1, justifyContent: 'flex-end' }}>
               {message.files.map((file) => (
                 <Box key={file.id}>
                   {file.type.startsWith('image/') ? (
@@ -697,11 +705,11 @@ export const MessageBubble = memo(function MessageBubble({
           <Paper
             elevation={0}
             sx={{
-              px: 1.75,
+              px: 2,
               py: 1,
-              borderRadius: 2,
-              bgcolor: theme.palette.surfaceContainerHigh,
-              border: `1px solid ${theme.palette.outlineVariant}`,
+              borderRadius: '18px',
+              bgcolor: isDark ? '#1a1d24' : theme.palette.surfaceContainerHigh,
+              border: `1px solid ${isDark ? '#2a2f3a' : theme.palette.outlineVariant}`,
               color: theme.palette.text.primary,
               wordBreak: 'break-word',
             }}
@@ -712,26 +720,32 @@ export const MessageBubble = memo(function MessageBubble({
           </Paper>
 
           <Fade in={showActions}>
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.25, mt: 0.25 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.25, mt: 0.35 }}>
               <Tooltip title="复制">
-                <IconButton size="small" onClick={onCopy} sx={{ opacity: 0.65 }}>
-                  <Copy size={14} />
+                <IconButton size="small" onClick={onCopy} sx={{ opacity: 0.65, p: 0.45 }}>
+                  <Copy size={13} />
                 </IconButton>
               </Tooltip>
-              <Tooltip title="编辑">
-                <IconButton size="small" onClick={onEdit} sx={{ opacity: isReadOnly ? 0.3 : 0.65 }} disabled={isReadOnly}>
-                  <Edit3 size={14} />
-                </IconButton>
+              <Tooltip title="编辑并回滚继续">
+                <span>
+                  <IconButton size="small" onClick={onEdit} sx={{ opacity: isReadOnly ? 0.3 : 0.65, p: 0.45 }} disabled={isReadOnly}>
+                    <Edit3 size={13} />
+                  </IconButton>
+                </span>
               </Tooltip>
-              <Tooltip title="重发">
-                <IconButton size="small" onClick={onResend} sx={{ opacity: isReadOnly ? 0.3 : 0.65 }} disabled={isReadOnly}>
-                  <RotateCcw size={14} />
-                </IconButton>
+              <Tooltip title="重新生成">
+                <span>
+                  <IconButton size="small" onClick={onResend} sx={{ opacity: isReadOnly ? 0.3 : 0.65, p: 0.45 }} disabled={isReadOnly}>
+                    <RotateCcw size={13} />
+                  </IconButton>
+                </span>
               </Tooltip>
               <Tooltip title="删除">
-                <IconButton size="small" onClick={onDelete} sx={{ opacity: isReadOnly ? 0.3 : 0.65 }} disabled={isReadOnly}>
-                  <Trash2 size={14} />
-                </IconButton>
+                <span>
+                  <IconButton size="small" onClick={onDelete} sx={{ opacity: isReadOnly ? 0.3 : 0.65, p: 0.45 }} disabled={isReadOnly}>
+                    <Trash2 size={13} />
+                  </IconButton>
+                </span>
               </Tooltip>
             </Box>
           </Fade>
@@ -788,32 +802,43 @@ export const MessageBubble = memo(function MessageBubble({
           ) : null}
         </Box>
 
-        {/* 操作栏 + 底部速率/上下文遥测 */}
+        {/* 操作栏 + Fork + 底部速率/上下文遥测 */}
         {output && (
-          <Box sx={{ mt: 0.5 }}>
-            <Box sx={{ display: 'flex', gap: 0.25, opacity: showActions ? 1 : 0.65, transition: 'opacity 0.15s' }}>
+          <Box sx={{ mt: 0.6 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, opacity: showActions ? 1 : 0.6, transition: 'opacity 0.15s' }}>
               <Tooltip title="复制">
-                <IconButton size="small" onClick={onCopy} sx={{ p: 0.5 }}>
-                  <Copy size={14} />
+                <IconButton size="small" onClick={onCopy} sx={{ p: 0.45 }}>
+                  <Copy size={13} />
                 </IconButton>
               </Tooltip>
-              {onInfo && (
-                <Tooltip title="查看信息">
-                  <IconButton size="small" onClick={onInfo} sx={{ p: 0.5 }}>
-                    <Info size={14} />
+              {!isReadOnly && (
+                <Tooltip title="重新生成">
+                  <IconButton size="small" onClick={onRegenerate} sx={{ p: 0.45 }}>
+                    <RotateCcw size={13} />
                   </IconButton>
                 </Tooltip>
               )}
-              <Tooltip title="删除">
-                <IconButton
-                  size="small"
-                  onClick={onDelete}
-                  sx={{ p: 0.5, opacity: isReadOnly ? 0.3 : 1 }}
-                  disabled={isReadOnly}
-                >
-                  <Trash2 size={14} />
-                </IconButton>
-              </Tooltip>
+              {(isPublicSession || isReadOnly) && onFork && (
+                <Tooltip title="Fork Conversation">
+                  <IconButton size="small" onClick={onFork} sx={{ p: 0.45 }}>
+                    <GitFork size={13} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {onInfo && (
+                <Tooltip title="查看信息">
+                  <IconButton size="small" onClick={onInfo} sx={{ p: 0.45 }}>
+                    <Info size={13} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {!isReadOnly && (
+                <Tooltip title="删除">
+                  <IconButton size="small" onClick={onDelete} sx={{ p: 0.45 }}>
+                    <Trash2 size={13} />
+                  </IconButton>
+                </Tooltip>
+              )}
             </Box>
 
             {(message.tokensPerSecond !== undefined || message.contextTokens !== undefined || message.usage?.total_tokens !== undefined) && (

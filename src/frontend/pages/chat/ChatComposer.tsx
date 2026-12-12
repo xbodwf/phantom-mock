@@ -84,6 +84,8 @@ export function ChatComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canSend = (input.trim().length > 0 || files.length > 0) && !isReadOnly;
 
+  const isDark = theme.palette.mode === 'dark';
+
   return (
     <Box
       sx={{
@@ -106,8 +108,8 @@ export function ChatComposer({
               onDelete={() => onRemoveFile(file.id)}
               deleteIcon={<X size={13} />}
               sx={{
-                bgcolor: theme.palette.surfaceContainerHigh,
-                border: `1px solid ${theme.palette.outlineVariant}`,
+                bgcolor: isDark ? '#1a1d24' : theme.palette.surfaceContainerHigh,
+                border: `1px solid ${isDark ? '#2a2f3a' : theme.palette.outlineVariant}`,
               }}
             />
           ))}
@@ -117,14 +119,14 @@ export function ChatComposer({
       {/* Antigravity-style Sleek Composer */}
       <Box
         sx={{
-          borderRadius: 3,
-          bgcolor: theme.palette.surfaceContainerLow,
-          border: `1px solid ${theme.palette.outlineVariant}`,
-          px: 1.5,
-          py: 1,
+          borderRadius: '14px',
+          bgcolor: isDark ? '#161920' : theme.palette.surfaceContainerLow,
+          border: `1px solid ${isDark ? '#282c36' : theme.palette.outlineVariant}`,
+          px: 1.75,
+          py: 1.15,
           transition: 'border-color 0.15s',
           '&:focus-within': {
-            borderColor: theme.palette.primary.main,
+            borderColor: isDark ? '#3e4556' : theme.palette.primary.main,
           },
         }}
       >
@@ -239,43 +241,49 @@ export function ChatComposer({
               />
             )}
 
-            <Tooltip title="流式输出">
-              <Chip
+            <Tooltip title={stream ? '流式输出：开' : '流式输出：关'}>
+              <IconButton
                 size="small"
-                icon={<Zap size={12} />}
-                label="流式"
                 onClick={onToggleStream}
                 disabled={isReadOnly}
-                color={stream ? 'primary' : 'default'}
-                variant={stream ? 'filled' : 'outlined'}
-                sx={{ height: 24, fontSize: '0.72rem', cursor: 'pointer' }}
-              />
+                sx={{
+                  p: 0.55,
+                  color: stream ? theme.palette.primary.main : 'text.disabled',
+                  bgcolor: stream ? `${theme.palette.primary.main}18` : 'transparent',
+                }}
+              >
+                <Zap size={14} />
+              </IconButton>
             </Tooltip>
 
-            <Tooltip title="深度思考">
-              <Chip
+            <Tooltip title={thinking ? '深度思考：开' : '深度思考：关'}>
+              <IconButton
                 size="small"
-                icon={<Brain size={12} />}
-                label="思考"
                 onClick={onToggleThinking}
                 disabled={isReadOnly}
-                color={thinking ? 'primary' : 'default'}
-                variant={thinking ? 'filled' : 'outlined'}
-                sx={{ height: 24, fontSize: '0.72rem', cursor: 'pointer' }}
-              />
+                sx={{
+                  p: 0.55,
+                  color: thinking ? theme.palette.primary.main : 'text.disabled',
+                  bgcolor: thinking ? `${theme.palette.primary.main}18` : 'transparent',
+                }}
+              >
+                <Brain size={14} />
+              </IconButton>
             </Tooltip>
 
-            <Tooltip title="内置工作区工具">
-              <Chip
+            <Tooltip title={enableBuiltinTools ? '工作区工具：开' : '工作区工具：关'}>
+              <IconButton
                 size="small"
-                icon={<Wrench size={12} />}
-                label="工具"
                 onClick={onToggleBuiltinTools}
                 disabled={isReadOnly}
-                color={enableBuiltinTools ? 'primary' : 'default'}
-                variant={enableBuiltinTools ? 'filled' : 'outlined'}
-                sx={{ height: 24, fontSize: '0.72rem', cursor: 'pointer', display: { xs: 'none', sm: 'inline-flex' } }}
-              />
+                sx={{
+                  p: 0.55,
+                  color: enableBuiltinTools ? theme.palette.primary.main : 'text.disabled',
+                  bgcolor: enableBuiltinTools ? `${theme.palette.primary.main}18` : 'transparent',
+                }}
+              >
+                <Wrench size={14} />
+              </IconButton>
             </Tooltip>
 
             {loading ? (

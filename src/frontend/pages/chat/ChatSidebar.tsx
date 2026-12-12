@@ -48,13 +48,15 @@ export function ChatSidebar({
   const { t } = useTranslation();
   const theme = useTheme();
 
+  const isDark = theme.palette.mode === 'dark';
+
   return (
     <Box
       sx={{
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        bgcolor: theme.palette.surfaceContainerLow,
+        bgcolor: isDark ? '#13161b' : theme.palette.surfaceContainerLow,
       }}
     >
       {/* Top + New Conversation */}

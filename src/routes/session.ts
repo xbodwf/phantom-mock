@@ -315,4 +315,88 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
   }
 });
 
+/**
+ * POST /api/session/:id/fork - Fork 公开会话（或自己的会话）到当前用户账号
+ */
+router.post('/:id/fork', async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.userId;
+    const { id } = req.params;
+
+    if (!userId) {
+      return res.status(401).json({
+        error: {
+          message: 'Authentication required',
+          type: 'authentication_error',
+        },
+      });
+    }
+
+    const source = await getChatSessionById(id as string);
+    if (!source) {
+      return res.status(404).json({
+        error: {
+          message: 'Session not found',
+          type: 'not_found_error',
+        },
+      });
+    }
+
+    if (!source.isPublic && source.ownerId !== userId) {
+      return res.status(403).json({
+        error: {
+          message: 'You do not have permission to fork this private session',
+          type: 'permission_error',
+        },
+      });
+    }
+
+    const upToIndex = typeof req.body?.upToIndex === 'number' ? req.body.upToIndex : undefined;
+    const rawMessages = Array.isArray(source.messages) ? source.messages : [];
+    const slicedMessages =
+      upToIndex !== undefined && upToIndex >= 0
+        ? rawMessages.slice(0, upToIndex + 1)
+        : rawMessages;
+
+    const clonedMessages = JSON.parse(JSON.stringify(slicedMessages)).map((m: any) => ({
+      ...m,
+      _isStreaming: undefined,
+    }));
+    const clonedFileTree = source.fileTree ? JSON.parse(JSON.stringify(source.fileTree)) : undefined;
+
+    const now = Date.now();
+    const newId = `session_${now}_${Math.random().toString(36).slice(2, 10)}`;
+    const forkedSession = {
+      id: newId,
+      title: `${source.title || '新对话'} (Fork)`,
+      model: source.model || '',
+      systemPrompt: source.systemPrompt || 'You are a helpful AI assistant.',
+      apiType: source.apiType || 'openai-chat',
+      stream: source.stream !== undefined ? source.stream : true,
+      timeout: source.timeout || 300,
+      messages: clonedMessages,
+      createdAt: now,
+      updatedAt: now,
+      isPublic: false,
+      ownerId: userId,
+      ...(clonedFileTree ? { fileTree: clonedFileTree } : {}),
+    };
+
+    const created = await createChatSession(forkedSession);
+    return res.status(201).json({
+      ...created,
+      isOwner: true,
+      isReadOnly: false,
+    });
+  } catch (error) {
+    console.error('Error forking session:', error);
+    return res.status(500).json({
+      error: {
+        message: 'Internal server error',
+        type: 'internal_error',
+      },
+    });
+  }
+});
+
 export default router;

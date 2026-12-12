@@ -34,6 +34,7 @@ import {
   PanelRight,
   PanelRightClose,
   ArrowDown,
+  GitFork,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useServer } from '../contexts/ServerContext';
@@ -141,6 +142,7 @@ export function UserChatPage() {
   const isReadOnly = Boolean(currentSession?.isReadOnly);
   const [sessionFetching, setSessionFetching] = useState(false);
   const [sessionNotFound, setSessionNotFound] = useState(false);
+  const [forking, setForking] = useState(false);
 
   // Sync URL session id
   useEffect(() => {
@@ -432,21 +434,39 @@ export function UserChatPage() {
 
   const handleSaveEditedMessage = useCallback(async () => {
     if (!currentSession || !editMessageState) return;
-    const next = currentSession.messages.map((m, i) =>
-      i === editMessageState.index ? { ...m, content: editMessageState.content } : m
-    );
-    await updateSession(currentSession.id, { messages: next });
+    const editedText = editMessageState.content.trim();
+    if (!editedText) return;
+    const truncatedBefore = currentSession.messages.slice(0, editMessageState.index);
+    const originalMsg = currentSession.messages[editMessageState.index];
     setEditMessageState(null);
-  }, [currentSession, editMessageState, updateSession]);
+    await sendMessage(editedText, (originalMsg?.files as UploadedFile[]) || [], truncatedBefore);
+  }, [currentSession, editMessageState, sendMessage]);
 
   const handleResendMessage = useCallback(
     async (message: ChatMessage, index: number) => {
-      if (!currentSession || isReadOnly) return;
-      const next = currentSession.messages.slice(0, index);
-      await updateSession(currentSession.id, { messages: next });
-      setInput(message.content);
+      if (!currentSession || isReadOnly || loading) return;
+      const truncatedBefore = currentSession.messages.slice(0, index);
+      await sendMessage(message.content, (message.files as UploadedFile[]) || [], truncatedBefore);
     },
-    [currentSession, isReadOnly, updateSession]
+    [currentSession, isReadOnly, loading, sendMessage]
+  );
+
+  const handleRegenerateAssistant = useCallback(
+    async (assistantIndex: number) => {
+      if (!currentSession || isReadOnly || loading) return;
+      let userIdx = -1;
+      for (let i = assistantIndex - 1; i >= 0; i--) {
+        if (currentSession.messages[i]?.role === 'user') {
+          userIdx = i;
+          break;
+        }
+      }
+      if (userIdx === -1) return;
+      const userMsg = currentSession.messages[userIdx];
+      const truncatedBefore = currentSession.messages.slice(0, userIdx);
+      await sendMessage(userMsg.content, (userMsg.files as UploadedFile[]) || [], truncatedBefore);
+    },
+    [currentSession, isReadOnly, loading, sendMessage]
   );
 
   const handleCompress = useCallback(async () => {
@@ -492,9 +512,45 @@ export function UserChatPage() {
     setFiles([]);
   }, [input, files]);
 
-  // Send message
+  const handleForkSession = useCallback(
+    async (upToIndex?: number) => {
+      if (!currentSession) return;
+      if (!token) {
+        navigate(`/login?redirect=${encodeURIComponent(window.location.pathname)}`);
+        return;
+      }
+      if (forking) return;
+      setForking(true);
+      setSnackbar({ open: true, message: '正在 Fork 会话（包含工作区文件），这可能需要一些时间…' });
+      try {
+        const res = await fetch(`/api/session/${currentSession.id}/fork`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(upToIndex !== undefined ? { upToIndex } : {}),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error?.message || 'Fork 会话失败');
+        }
+        setSessions((prev) => [data, ...prev.filter((s) => s.id !== data.id)]);
+        setCurrentSessionId(data.id);
+        setSnackbar({ open: true, message: 'Fork 成功，已切换到你的新会话' });
+        navigate(`/chat/session/${data.id}`, { replace: true });
+      } catch (err: any) {
+        setError(err.message || 'Fork 会话失败');
+      } finally {
+        setForking(false);
+      }
+    },
+    [currentSession, token, forking, navigate, setSessions, setCurrentSessionId]
+  );
+
+  // Send message (supports overrideBaseMessages for immediate regenerate / edit-rollback)
   const sendMessage = useCallback(
-    async (overrideInput?: string, overrideFiles?: UploadedFile[]) => {
+    async (overrideInput?: string, overrideFiles?: UploadedFile[], overrideBaseMessages?: ChatMessage[]) => {
       const textToSend = overrideInput !== undefined ? overrideInput : input;
       const filesToSend = overrideFiles !== undefined ? overrideFiles : files;
       if ((!textToSend.trim() && filesToSend.length === 0) || !token) return;
@@ -513,6 +569,7 @@ export function UserChatPage() {
         return;
       }
 
+      const baseMessages = overrideBaseMessages !== undefined ? overrideBaseMessages : (targetSession.messages || []);
       const userMessage: ChatMessage = {
         role: 'user',
         content: textToSend.trim(),
@@ -521,7 +578,7 @@ export function UserChatPage() {
       };
 
       const sessionId = targetSession.id;
-      const allMessages = [...(targetSession.messages || []), userMessage];
+      const allMessages = [...baseMessages, userMessage];
 
       setSessions((prev) =>
         prev.map((s) => {
@@ -557,7 +614,7 @@ export function UserChatPage() {
       const requestStartAt = Date.now();
 
       try {
-        const historyMessages = (targetSession.messages || [])
+        const historyMessages = baseMessages
           .filter((m) => !m._isStreaming && (m.content?.trim() || (m.toolCalls && m.toolCalls.length > 0)))
           .map((m) => {
             if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
@@ -945,7 +1002,7 @@ export function UserChatPage() {
           minHeight: 0,
           width: '100%',
           overflow: 'hidden',
-          bgcolor: theme.palette.background.default,
+          bgcolor: theme.palette.mode === 'dark' ? '#0d0f12' : theme.palette.background.default,
         }}
       >
         {/* Antigravity-style Left Session Sidebar on Desktop */}
@@ -954,7 +1011,8 @@ export function UserChatPage() {
             sx={{
               width: 244,
               flexShrink: 0,
-              borderRight: `1px solid ${theme.palette.outlineVariant}`,
+              borderRight: `1px solid ${theme.palette.mode === 'dark' ? '#20242d' : theme.palette.outlineVariant}`,
+              bgcolor: theme.palette.mode === 'dark' ? '#13161b' : theme.palette.surfaceContainerLow,
               height: '100%',
             }}
           >
@@ -1160,10 +1218,13 @@ export function UserChatPage() {
                       isLoading={loading}
                       isLastMessage={index === currentSession.messages.length - 1}
                       isReadOnly={isReadOnly}
+                      isPublicSession={Boolean(currentSession.isPublic)}
                       onCopy={() => handleCopyMessage(message.content)}
                       onDelete={() => handleDeleteMessage(index)}
                       onEdit={() => setEditMessageState({ index, content: message.content })}
                       onResend={() => handleResendMessage(message, index)}
+                      onRegenerate={() => handleRegenerateAssistant(index)}
+                      onFork={() => handleForkSession(index)}
                       onImagePreview={(url) => setImagePreviewUrl(url)}
                       onInfo={() => setMessageInfo(message)}
                     />
@@ -1210,11 +1271,26 @@ export function UserChatPage() {
             </Box>
           )}
 
-          {/* Composer or Read-Only Banner */}
+          {/* Composer or Read-Only Banner with Fork Button */}
           {isReadOnly ? (
-            <Box sx={{ px: 3, pb: 2.5, maxWidth: 920, width: '100%', mx: 'auto' }}>
-              <Alert severity="info" icon={<Lock size={18} />} sx={{ borderRadius: 3 }}>
-                这是公开分享的只读会话，您可以浏览历史记录或点击右上角“新对话”创建自己的会话。
+            <Box sx={{ px: 3, pb: 2.5, maxWidth: 780, width: '100%', mx: 'auto' }}>
+              <Alert
+                severity="info"
+                icon={<Lock size={18} />}
+                sx={{ borderRadius: 3, alignItems: 'center' }}
+                action={
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={<GitFork size={14} />}
+                    disabled={forking}
+                    onClick={() => handleForkSession()}
+                  >
+                    {forking ? '正在 Fork...' : 'Fork 会话'}
+                  </Button>
+                }
+              >
+                这是公开分享的只读会话，可点击右侧 Fork 一份到你的账号继续对话。
               </Alert>
             </Box>
           ) : (
