@@ -816,10 +816,53 @@ export const openaiAdapter: TransmuxAdapter = {
     }
     const messages: IRMessage[] = [];
     for (const m of body?.messages ?? []) {
-      const role = m?.role === 'tool' ? 'tool' : m?.role === 'assistant' ? 'assistant' : 'user';
+      const role: IRMessage['role'] =
+        m?.role === 'system' || m?.role === 'developer' ? 'system'
+        : m?.role === 'assistant' ? 'assistant'
+        : m?.role === 'tool' ? 'tool'
+        : 'user';
+
+      if (role === 'tool') {
+        const textContent = typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? '');
+        messages.push({
+          role: 'tool',
+          parts: [{
+            type: 'tool-result',
+            tool_call_id: typeof m?.tool_call_id === 'string' ? m.tool_call_id : undefined,
+            name: typeof m?.name === 'string' ? m.name : undefined,
+            content: textContent,
+          }],
+        });
+        continue;
+      }
+
+      if (role === 'assistant' && Array.isArray(m?.tool_calls) && m.tool_calls.length > 0) {
+        const parts: IRMessagePart[] = [];
+        if (typeof m?.content === 'string' && m.content) {
+          parts.push({ type: 'text', text: m.content });
+        } else if (Array.isArray(m?.content)) {
+          const parsedParts = parseContent(m.content);
+          if (parsedParts) parts.push(...parsedParts);
+        }
+        for (const tc of m.tool_calls) {
+          if (tc?.function?.name) {
+            parts.push({
+              type: 'tool-call',
+              id: typeof tc.id === 'string' ? tc.id : undefined,
+              name: tc.function.name,
+              arguments: typeof tc.function.arguments === 'string'
+                ? tc.function.arguments
+                : JSON.stringify(tc.function.arguments ?? '{}'),
+            });
+          }
+        }
+        messages.push({ role: 'assistant', parts });
+        continue;
+      }
+
       if (typeof m?.content === 'string') {
         messages.push({ role, content: m.content });
-      } else if (Array.isArray(m.content)) {
+      } else if (Array.isArray(m?.content)) {
         const parts = parseContent(m.content);
         messages.push({ role, ...(parts && parts.length > 0 ? { parts } : { content: '' }) });
       } else {
@@ -841,6 +884,7 @@ export const openaiAdapter: TransmuxAdapter = {
     if (body?.temperature !== undefined) params.temperature = body.temperature;
     if (body?.top_p !== undefined) params.top_p = body.top_p;
     if (body?.max_tokens !== undefined) params.max_tokens = body.max_tokens;
+    else if (body?.max_completion_tokens !== undefined) params.max_tokens = body.max_completion_tokens;
     if (body?.stop !== undefined) params.stop = Array.isArray(body.stop) ? body.stop : [body.stop];
     if (body?.presence_penalty !== undefined) params.presence_penalty = body.presence_penalty;
     if (body?.frequency_penalty !== undefined) params.frequency_penalty = body.frequency_penalty;

@@ -115,12 +115,55 @@ function extractPartsText(parts: any[]): string {
 
 // ==================== 上游：IR -> Gemini body ====================
 
+const GEMINI_UNSUPPORTED_SCHEMA_KEYS = new Set([
+  '$schema',
+  '$defs',
+  'definitions',
+  '$ref',
+  '$id',
+  'additionalProperties',
+  'unevaluatedProperties',
+  'patternProperties',
+  'propertyNames',
+  'default',
+  'const',
+  'examples',
+  'title',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'strict',
+]);
+
 function sanitizeGeminiSchema(schema: any): any {
   if (!schema || typeof schema !== 'object') return schema;
   if (Array.isArray(schema)) return schema.map(sanitizeGeminiSchema);
+
+  // Unwrap anyOf / oneOf (common from Zod .nullable() / .optional())
+  const union = Array.isArray(schema.anyOf) ? schema.anyOf : Array.isArray(schema.oneOf) ? schema.oneOf : null;
+  if (union && union.length > 0) {
+    const hasNull = union.some((u: any) => u?.type === 'null');
+    const nonNull = union.find((u: any) => u?.type !== 'null') || union[0];
+    const merged = {
+      ...nonNull,
+      ...(schema.description && !nonNull?.description ? { description: schema.description } : {}),
+      ...(hasNull ? { nullable: true } : {}),
+    };
+    return sanitizeGeminiSchema(merged);
+  }
+
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(schema)) {
-    if (k === '$schema' || k === 'additionalProperties') continue;
+    if (GEMINI_UNSUPPORTED_SCHEMA_KEYS.has(k)) continue;
+    if (k === 'type' && Array.isArray(v)) {
+      const nonNullType = v.find((t) => t !== 'null') || 'string';
+      out.type = nonNullType;
+      if (v.includes('null')) out.nullable = true;
+      continue;
+    }
+    if (k === 'format' && v !== 'enum' && v !== 'date-time') {
+      continue;
+    }
     out[k] = sanitizeGeminiSchema(v);
   }
   return out;
