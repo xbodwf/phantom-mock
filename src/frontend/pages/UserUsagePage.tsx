@@ -19,6 +19,9 @@ import {
   Select,
   MenuItem,
   Stack,
+  Chip,
+  LinearProgress,
+  useTheme,
 } from '@mui/material';
 import {
   BarChart,
@@ -60,6 +63,7 @@ interface DailyUsage {
 
 export function UserUsagePage() {
   const navigate = useNavigate();
+  const theme = useTheme();
   const { user, token } = useAuth();
   const { t } = useTranslation();
   const [records, setRecords] = useState<UsageRecord[]>([]);
@@ -319,7 +323,7 @@ export function UserUsagePage() {
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#888' }} />
                   <YAxis tick={{ fontSize: 11, fill: '#888' }} />
                   <Tooltip content={<CustomTooltip />} />
-                  <Bar dataKey="requests" fill="#667eea" radius={[4, 4, 0, 0]} name={t('usage.requests', '请求数')} />
+                  <Bar dataKey="requests" fill={theme.palette.primary.main} radius={[6, 6, 0, 0]} name={t('usage.requests', '请求数')} />
                 </BarChart>
               </ResponsiveContainer>
             </CardContent>
@@ -337,8 +341,8 @@ export function UserUsagePage() {
                   <YAxis tick={{ fontSize: 11, fill: '#888' }} />
                   <Tooltip content={<TokenTooltip />} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <Bar dataKey="input" stackId="tokens" fill="#667eea" radius={[0, 0, 0, 0]} name={t('usage.promptTokens', '输入')} />
-                  <Bar dataKey="output" stackId="tokens" fill="#764ba2" radius={[4, 4, 0, 0]} name={t('usage.completionTokens', '输出')} />
+                  <Bar dataKey="input" stackId="tokens" fill={theme.palette.primary.main} radius={[0, 0, 0, 0]} name={t('usage.promptTokens', '输入')} />
+                  <Bar dataKey="output" stackId="tokens" fill={theme.palette.secondary.main} radius={[6, 6, 0, 0]} name={t('usage.completionTokens', '输出')} />
                 </BarChart>
               </ResponsiveContainer>
             </CardContent>
@@ -364,15 +368,27 @@ export function UserUsagePage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {Object.entries(byModel).map(([model, data]) => (
-                    <TableRow key={model}>
-                      <TableCell sx={{ fontSize: { xs: "0.75rem", sm: "0.875rem" }, padding: { xs: "8px 4px", sm: "16px" } }}>{model}</TableCell>
-                      <TableCell align="right">{data.requests.toLocaleString()}</TableCell>
-                      <TableCell align="right">{data.inputTokens.toLocaleString()}</TableCell>
-                      <TableCell align="right">{data.outputTokens.toLocaleString()}</TableCell>
-                      <TableCell align="right">{formatCurrency(data.cost)}</TableCell>
-                    </TableRow>
-                  ))}
+                  {Object.entries(byModel)
+                    .sort((a, b) => (b[1].inputTokens + b[1].outputTokens) - (a[1].inputTokens + a[1].outputTokens))
+                    .map(([model, data]) => {
+                      const totalToks = data.inputTokens + data.outputTokens;
+                      const maxToks = Math.max(1, ...Object.values(byModel).map(d => d.inputTokens + d.outputTokens));
+                      const pct = Math.round((totalToks / maxToks) * 100);
+                      return (
+                        <TableRow key={model} hover>
+                          <TableCell sx={{ fontSize: { xs: '0.75rem', sm: '0.875rem' }, padding: { xs: '8px 4px', sm: '14px 16px' } }}>
+                            <Stack spacing={0.5}>
+                              <Chip label={model} size="small" color="primary" variant="outlined" sx={{ alignSelf: 'flex-start' }} />
+                              <LinearProgress variant="determinate" value={pct} sx={{ height: 4, borderRadius: 999, maxWidth: 160 }} />
+                            </Stack>
+                          </TableCell>
+                          <TableCell align="right">{data.requests.toLocaleString()}</TableCell>
+                          <TableCell align="right">{data.inputTokens.toLocaleString()}</TableCell>
+                          <TableCell align="right">{data.outputTokens.toLocaleString()}</TableCell>
+                          <TableCell align="right">{formatCurrency(data.cost)}</TableCell>
+                        </TableRow>
+                      );
+                    })}
                 </TableBody>
               </Table>
             </TableContainer>

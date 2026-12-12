@@ -11,6 +11,8 @@ import {
   Stack,
   Divider,
   Alert,
+  Chip,
+  LinearProgress,
 } from '@mui/material';
 import { useAuth } from '../contexts/AuthContext';
 import { LoadingSpinner } from '../components/LoadingSpinner';
@@ -25,11 +27,19 @@ interface DashboardStats {
   totalCost: number;
 }
 
+interface ModelUsageSummary {
+  model: string;
+  requests: number;
+  tokens: number;
+  cost: number;
+}
+
 export function UserDashboard() {
   const navigate = useNavigate();
   const { user, token } = useAuth();
   const { t } = useTranslation();
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [modelBreakdown, setModelBreakdown] = useState<ModelUsageSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -41,15 +51,42 @@ export function UserDashboard() {
 
     const fetchStats = async () => {
       try {
-        const response = await axios.get('/api/user/profile', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const [profileRes, recordsRes] = await Promise.all([
+          axios.get('/api/user/profile', {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          axios.get('/api/user/usage/records', {
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => ({ data: [] })),
+        ]);
 
+        const records: Array<{ model: string; totalTokens?: number; promptTokens?: number; completionTokens?: number; cost?: number }> =
+          Array.isArray(recordsRes.data) ? recordsRes.data : [];
+
+        const map = new Map<string, ModelUsageSummary>();
+        let totalRequests = 0;
+        let totalCost = 0;
+
+        for (const r of records) {
+          const modelName = r.model || 'unknown';
+          const tokens = r.totalTokens ?? ((r.promptTokens || 0) + (r.completionTokens || 0));
+          const cost = r.cost || 0;
+          totalRequests += 1;
+          totalCost += cost;
+          const prev = map.get(modelName) || { model: modelName, requests: 0, tokens: 0, cost: 0 };
+          prev.requests += 1;
+          prev.tokens += tokens;
+          prev.cost += cost;
+          map.set(modelName, prev);
+        }
+
+        const sortedModels = Array.from(map.values()).sort((a, b) => b.tokens - a.tokens);
+        setModelBreakdown(sortedModels);
         setStats({
-          balance: response.data.balance,
-          totalUsage: response.data.totalUsage,
-          totalRequests: 0,
-          totalCost: 0,
+          balance: profileRes.data.balance,
+          totalUsage: profileRes.data.totalUsage,
+          totalRequests,
+          totalCost,
         });
       } catch (err: any) {
         setError(err.response?.data?.error || 'Failed to load stats');
@@ -65,19 +102,10 @@ export function UserDashboard() {
     return <LoadingSpinner />;
   }
 
+  const maxModelTokens = Math.max(1, ...modelBreakdown.map((m) => m.tokens));
+
   return (
-    <Box sx={{ 
-      height: '100%', 
-      display: 'flex', 
-      flexDirection: 'column',
-      overflow: 'hidden',
-    }}>
-      <Box sx={{ 
-        flex: 1, 
-        overflow: 'auto',
-        p: { xs: 2, sm: 3 },
-      }}>
-        <Container maxWidth="lg" sx={{ py: 2 }}>
+    <Container maxWidth="lg" sx={{ py: 1 }}>
       {/* 头部 */}
       <Box sx={{ mb: 4 }}>
         <Typography variant="h4" sx={{ fontWeight: 600, mb: 1 }}>
@@ -140,6 +168,47 @@ export function UserDashboard() {
           </CardContent>
         </Card>
       </Box>
+
+      {/* 模型用量分布 */}
+      <Card sx={{ mb: 4 }}>
+        <CardContent>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
+            <Typography variant="h6" sx={{ fontWeight: 700 }}>
+              模型用量明细
+            </Typography>
+            <Button size="small" onClick={() => navigate('/usage')}>
+              查看完整报表
+            </Button>
+          </Stack>
+          {modelBreakdown.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              暂无模型调用记录
+            </Typography>
+          ) : (
+            <Stack spacing={1.75}>
+              {modelBreakdown.slice(0, 8).map((item) => {
+                const pct = Math.round((item.tokens / maxModelTokens) * 100);
+                return (
+                  <Box key={item.model}>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ mb: 0.5 }} spacing={0.5}>
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <Chip label={item.model} size="small" color="primary" variant="outlined" />
+                        <Typography variant="caption" color="text.secondary">
+                          {item.requests.toLocaleString()} 次请求
+                        </Typography>
+                      </Stack>
+                      <Typography variant="body2" fontWeight={600}>
+                        {item.tokens.toLocaleString()} toks · {formatCurrency(item.cost, 4)}
+                      </Typography>
+                    </Stack>
+                    <LinearProgress variant="determinate" value={pct} sx={{ height: 6, borderRadius: 999 }} />
+                  </Box>
+                );
+              })}
+            </Stack>
+          )}
+        </CardContent>
+      </Card>
 
       {/* 快速操作 */}
       <Card sx={{ mb: 4 }}>
@@ -222,8 +291,6 @@ export function UserDashboard() {
           </Stack>
         </CardContent>
       </Card>
-        </Container>
-      </Box>
-    </Box>
+    </Container>
   );
 }

@@ -28,6 +28,9 @@ import {
   MenuItem,
   FormControl,
   InputLabel,
+  Avatar,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import { Edit2, Trash2, FileText, Copy, UserPlus, Search } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -54,6 +57,8 @@ interface AdminUser {
 
 export function AdminUsersPage() {
   const navigate = useNavigate();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const { user, token } = useAuth();
   const { t } = useTranslation();
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -250,6 +255,51 @@ export function AdminUsersPage() {
             <Typography sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
               {t('admin.noUsersFound')}
             </Typography>
+          ) : isMobile ? (
+            <Stack spacing={1.5} className="stagger">
+              {users.map((u) => (
+                <Box
+                  key={u.id}
+                  sx={{
+                    p: 2,
+                    borderRadius: 3,
+                    bgcolor: 'surfaceContainer',
+                    border: '1px solid',
+                    borderColor: 'outlineVariant',
+                  }}
+                >
+                  <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.25 }}>
+                    <Stack direction="row" alignItems="center" spacing={1.25} sx={{ minWidth: 0 }}>
+                      <Avatar sx={{ width: 34, height: 34, bgcolor: 'primaryContainer', color: 'onPrimaryContainer', fontSize: 14, fontWeight: 700 }}>
+                        {u.username?.charAt(0)?.toUpperCase() || 'U'}
+                      </Avatar>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="subtitle2" fontWeight={700} noWrap>{u.username}</Typography>
+                        <Typography variant="caption" color="text.secondary" noWrap display="block">{u.email}</Typography>
+                      </Box>
+                    </Stack>
+                    <Stack direction="row" spacing={0.5}>
+                      <Chip label={u.role} size="small" color={u.role === 'admin' ? 'primary' : 'default'} />
+                      <Chip label={u.enabled ? t('common.active') : t('common.disabled')} size="small" color={u.enabled ? 'success' : 'error'} />
+                    </Stack>
+                  </Stack>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                    <Typography variant="body2">
+                      余额: <strong>{formatCurrency(u.balance, 2)}</strong>
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      用量: {u.totalUsage.toLocaleString()} toks
+                    </Typography>
+                  </Stack>
+                  <Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                    <IconButton size="small" onClick={() => copyUserId(u.id)} title={t('common.copyUserId')}><Copy size={16} /></IconButton>
+                    <IconButton size="small" onClick={() => navigate(`/console/users/${u.id}/requests`)} title={t('admin.viewRequests')}><FileText size={16} /></IconButton>
+                    <IconButton size="small" onClick={() => handleEditUser(u)} title={t('admin.editUser')}><Edit2 size={16} /></IconButton>
+                    <IconButton size="small" color="error" onClick={() => handleDeleteUser(u.id)} title={t('admin.deleteUser')}><Trash2 size={16} /></IconButton>
+                  </Stack>
+                </Box>
+              ))}
+            </Stack>
           ) : (
             <TableContainer>
               <Table>
